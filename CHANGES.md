@@ -343,6 +343,94 @@ The cached name field grew from 16 bytes (15 characters) to `NAME_FIELD` = 18 by
 `ATTR_BUFFER` to `0C950H`, `INDEX_BUFFER` to `0C960H`, `NAMEBUF` to `0C970H`. The slot
 address calculation in `STORE_ENTRY` is now `slot * 18` rather than a shift by four.
 
+## `*FDF` appeared to hang with 157 files on the card — fixed
+
+Not a deadlock: the directory scan had become quadratic. `establishFileList()` did an
+`f_open()` per file to read the MZF header, and every `f_open()` walks the directory
+from the start. With 157 long filenames (~500 directory entries, ~32 sectors) that is
+around 16 sector reads per file, ~2700 per scan, and on the bit-banged 1-bit SD driver
+(~12–17 ms a sector) a single scan took 30–45 s. The ROM asked for two of them before
+drawing the first page (`MENU_START`, then `GET_PAGE`) and one more on every page
+turn. The `minicom.cap` in the repo stops at `FILE COUNT START` for exactly this
+reason. Every path that calls `establishFileList()` was affected — `*FD`, `LOAD` by
+name from BASIC, rename and copy — not just the menu.
+
+### `fatfs/ff.c`, `fatfs/ff.h` — local extension
+
+`FILINFO` gains `fclust`, the entry's first cluster, filled in by `get_fileinfo()` for
+FAT and exFAT volumes. A new `f_readhead(DIR*, const FILINFO*, void*)` reads the first
+data sector of the item `f_readdir()` just returned, straight from that cluster: one
+disk read, no directory walk. Both additions are marked `pico-xb80 extension` in the
+source so they can be carried across a FatFs upgrade.
+
+### `pico-xb80.cpp`
+
+`establishFileList()` reads each header through `f_readhead()` instead of
+`f_open()`/`f_read()`/`f_close()`. Files shorter than a header (`fsize <
+IBF_NAME_OFFSET + IBF_NAME_MAX`) and empty files take the existing "no usable header"
+fallback, as before. The scan is now one read per file plus the directory itself:
+about 190 reads for 157 files, roughly 3 s.
+
+### `sharp-mz80k/FD_rom.s`
+
+`GET_PAGE` no longer sends `SD_FILECOUNT` — which triggers the Pico rescan — on every
+page it builds. The count is held in a new `FILE_TOTAL` (`0CB2BH`) and refreshed by
+`REFRESH_LIST`, which is called on entry to the menu and after delete, rename, copy
+and astart. Paging, the letter filter and the type filter now work from the cached
+count and only re-fetch the 157 `SD_DIRLIST` entries, which is quick. Menu entry costs
+one scan instead of two.
+
+### Second symptom: `NO FILES FOUND` with 157 files present
+
+Once the scan was fast, a capture showed a different failure at the same command:
+Pico logs `FileCount: 157` and returns to waiting for a command, yet the Z80 reports
+`NO FILES FOUND`. One try in six worked (it paged and loaded a file). Both boot logs
+were byte-identical, so it is a timing race, not a logic error, and it sits in the
+one exchange with a multi-second gap between the ack and the next byte.
+
+The most likely mechanism is the one already suspected in `xb_if.pio`: a Z80 write
+to the shadow memory whose data is captured a cycle late. `RCVBYTE` clears the flag
+with `LD (PICO_TO_Z80_FLAG),A` and the next bus cycle fetches `LD A,C` (0x79); a late
+capture leaves `FLAG = 0x79`, the next `RCVBYTE` sees "non-zero, data ready", and the
+ack (0x00) is re-read as the count. The old firmware had the same hole but was hiding
+behind a 40 s scan.
+
+The bus timing itself is untouched. The handshake was made tolerant of it instead:
+
+- **`PICO_READY` (0xA5) replaces 1** as the PICO's "byte ready" flag value, in
+  `xb_if.c` and `FD_rom.s`. `RCVBYTE` now waits for exactly that value. A flag that
+  is neither 0 nor `PICO_READY` can only be a mis-captured clear of the Z80's own,
+  so `RCVBYTE` rewrites the 0 instead of consuming a stale byte.
+- **`CLEAR_PICO_FLAG`** writes the 0, reads it back and repeats until it reads 0 (or
+  `PICO_READY`, meaning the PICO has already placed the next byte). Used by `RCVBYTE`
+  and `COMMS_INIT`.
+- **`SNDBYTE`** reads `Z80_TO_PICO_DATA` back and rewrites it until it holds before
+  raising the flag; only the Z80 touches that byte until then, so this is safe. The
+  flag write is not verified — the PICO clears it as soon as it reads the byte, so a
+  read back cannot tell "consumed" from "lost".
+- **`COMMS_INIT`** discards a byte left in the PICO→Z80 mailbox rather than waiting
+  on it. It runs at the start of a command, when nothing is in flight, so any such
+  byte is a leftover from an abandoned exchange. Previously the only way past one was
+  a power cycle.
+- **`FILECOUNT` on the Pico scans before answering**, so the status and the count go
+  out back to back like every other exchange, rather than the ack, a 3 s pause of
+  Z80 polling, then the count.
+
+Limits: a Z80 flag write that is *lost outright* (never lands) is still not
+detectable without a per-byte sequence marker, which would need a reliable byte of
+Z80 RAM that the BASIC-resident hooks can also use.
+
+### Verification
+
+- Host harness (FatFs built for macOS with a file-backed `diskio`) against a FAT32
+  image holding the 157 filenames from `minicom.cap` plus an empty file: `f_readhead()`
+  matched `f_open()`+`f_read()` byte-for-byte on all 315 non-empty entries (macOS
+  `._` sidecars included), at 1.0 sector reads per file against 65.6 for `f_open()`.
+  The empty file returns `FR_NO_FILE`.
+- `sjasmplus` assembles clean; ROM is 3243 bytes against the 4089-byte limit.
+- Full Pico firmware links clean via `ninja`.
+- **Not run on hardware.**
+
 ## Pre-existing bug found: `f_save` wrote a malformed header
 
 `f_save()` wrote the type byte, the 17-byte name, and then **an extra null** before the

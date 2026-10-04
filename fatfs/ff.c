@@ -2665,6 +2665,7 @@ static void get_fileinfo (
 		fno->fsize = (fno->fattrib & AM_DIR) ? 0 : ld_qword(fs->dirbuf + XDIR_FileSize);	/* Size */
 		fno->ftime = ld_word(fs->dirbuf + XDIR_ModTime + 0);	/* Time */
 		fno->fdate = ld_word(fs->dirbuf + XDIR_ModTime + 2);	/* Date */
+		fno->fclust = ld_dword(fs->dirbuf + XDIR_FstClus);	/* pico-xb80: first cluster for f_readhead */
 		return;
 	} else
 #endif
@@ -2745,6 +2746,7 @@ static void get_fileinfo (
 	fno->fsize = ld_dword(dp->dir + DIR_FileSize);		/* Size */
 	fno->ftime = ld_word(dp->dir + DIR_ModTime + 0);	/* Time */
 	fno->fdate = ld_word(dp->dir + DIR_ModTime + 2);	/* Date */
+	fno->fclust = ld_clust(dp->obj.fs, dp->dir);		/* pico-xb80: first cluster for f_readhead */
 }
 
 #endif /* FF_FS_MINIMIZE <= 1 || FF_FS_RPATH >= 2 */
@@ -4718,6 +4720,46 @@ FRESULT f_readdir (
 	}
 	LEAVE_FF(fs, res);
 }
+
+
+
+/*-----------------------------------------------------------------------*/
+/* pico-xb80 extension: Read the First Sector of a Directory Item        */
+/*-----------------------------------------------------------------------*/
+/* Reads the first data sector of the file that f_readdir() described in
+/  fno into buff (one sector, FF_MAX_SS bytes). This is what a caller that
+/  only wants a file header needs, and it costs a single disk read. Doing
+/  the same with f_open() walks the directory from the start every time,
+/  which over a large directory on a slow card makes a listing quadratic.
+*/
+
+FRESULT f_readhead (
+	DIR* dp,			/* Directory object the item was read from */
+	const FILINFO* fno,	/* Item as filled in by f_readdir() */
+	void* buff			/* Receives the first sector of the item */
+)
+{
+	FRESULT res;
+	FATFS *fs;
+	LBA_t sect;
+
+
+	res = validate(&dp->obj, &fs);	/* Check validity of the directory object */
+	if (res == FR_OK) {
+		if ((fno->fattrib & AM_DIR) || fno->fclust == 0) {
+			res = FR_NO_FILE;		/* A directory, or a file with no data */
+		} else {
+			sect = clst2sect(fs, fno->fclust);
+			if (sect == 0) {
+				res = FR_INT_ERR;	/* Cluster number out of range */
+			} else if (disk_read(fs->pdrv, (BYTE*)buff, sect, 1) != RES_OK) {
+				res = FR_DISK_ERR;
+			}
+		}
+	}
+	LEAVE_FF(fs, res);
+}
+
 
 
 

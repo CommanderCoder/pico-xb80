@@ -103,26 +103,49 @@ uint8_t getFileAttr(uint8_t index){
   return FileList[index].attr;
 }
 
-// Read the MZF header prefix: byte 0 is the file type and bytes 1..17 hold the
+// Sharp ASCII -> plain ASCII for the lower case letters. The MZ-80K keeps its
+// lower case at 0x92-0xBD in an order of its own, so a header name typed in
+// lower case on the machine is unreadable if those bytes are passed through
+// or blanked. Anything not in this table and outside printable ASCII is
+// shown as '.'.
+char sharpToAscii(unsigned char c)
+{
+  static const struct { unsigned char sharp; char ascii; } lower[] = {
+    {146, 'e'}, {150, 't'}, {151, 'g'}, {152, 'h'}, {154, 'b'}, {155, 'x'}, {156, 'd'},
+    {157, 'r'}, {158, 'p'}, {159, 'c'}, {160, 'q'}, {161, 'a'}, {162, 'z'}, {163, 'w'},
+    {164, 's'}, {165, 'u'}, {166, 'i'}, {169, 'k'}, {170, 'f'}, {171, 'v'}, {175, 'j'},
+    {176, 'n'}, {179, 'm'}, {183, 'o'}, {184, 'l'}, {189, 'y'},
+  };
+
+  if (c >= 32 && c <= 126) return (char)c;
+  for (size_t i = 0; i < sizeof(lower) / sizeof(lower[0]); i++) {
+    if (lower[i].sharp == c) return lower[i].ascii;
+  }
+  return '.';
+}
+
+// Copy of a name with every byte put through sharpToAscii(), for debug
+// output. Names arriving from the Z80 are in Sharp ASCII, so printing them
+// raw puts lower case on the terminal as whatever the terminal makes of
+// 0x92-0xBD. Returns a static buffer - one name per printf.
+const char* sharpToAsciiDbg(const char* name)
+{
+  static char out[300];
+  size_t n = 0;
+  for (; name[n] != '\0' && n + 1 < sizeof(out); n++) {
+    out[n] = sharpToAscii((unsigned char)name[n]);
+  }
+  out[n] = '\0';
+  return out;
+}
+
+// Parse the MZF header prefix: byte 0 is the file type and bytes 1..17 hold the
 // IBF name terminated by CR. See OPERATING.md - the IBF name, not the SD card
 // filename, is what gets listed and what filenames are compared against.
-// Returns false if the file is too short or unreadable to carry a header.
-static bool readHeaderInfo(const char* path, uint8_t* attr, char* ibf, size_t ibf_len)
+// hdr must hold at least IBF_NAME_OFFSET + IBF_NAME_MAX bytes.
+// Returns false if there is no usable name in the header.
+static bool parseHeaderInfo(const uint8_t* hdr, uint8_t* attr, char* ibf, size_t ibf_len)
 {
-  FIL fp;
-  if (f_open(&fp, path, FA_READ) != FR_OK) {
-    return false;
-  }
-
-  uint8_t hdr[IBF_NAME_OFFSET + IBF_NAME_MAX];
-  UINT br = 0;
-  FRESULT res = f_read(&fp, hdr, sizeof(hdr), &br);
-  f_close(&fp);
-
-  if (res != FR_OK || br < sizeof(hdr)) {
-    return false;
-  }
-
   *attr = hdr[0];
 
   // Header names are a fixed-width field, so they are commonly padded with
@@ -138,12 +161,33 @@ static bool readHeaderInfo(const char* path, uint8_t* attr, char* ibf, size_t ib
 
   size_t n = 0;
   for (size_t i = start; i < end && n + 1 < ibf_len; i++) {
-    unsigned char c = hdr[i];
-    ibf[n++] = (c >= 32 && c <= 126) ? (char)c : '.';
+    ibf[n++] = sharpToAscii(hdr[i]);
   }
   ibf[n] = '\0';
 
   return n > 0;
+}
+
+// Read the MZF header of the entry f_readdir() just returned from dir.
+//
+// This deliberately does not f_open() the file. f_open() walks the directory
+// from the start to find the name, and with a couple of hundred long names
+// that is ~30 sectors per open on a bit-banged SD card - the listing became
+// quadratic and took the best part of a minute, which looked like a hang.
+// f_readhead() (a local extension to FatFs) goes straight to the file's first
+// sector, so the whole scan costs one read per file.
+// Returns false if the file is too short or unreadable to carry a header.
+static bool readHeaderInfo(DIR* dir, const FILINFO* fno, uint8_t* attr, char* ibf, size_t ibf_len)
+{
+  static uint8_t sector[FF_MAX_SS];
+
+  if (fno->fsize < IBF_NAME_OFFSET + IBF_NAME_MAX) {
+    return false;
+  }
+  if (f_readhead(dir, fno, sector) != FR_OK) {
+    return false;
+  }
+  return parseHeaderInfo(sector, attr, ibf, ibf_len);
 }
 
 // Append "<n" to a name, overwriting its tail if there is no room to grow.
@@ -227,10 +271,7 @@ void establishFileList(const char* rootdir)
 
         // The name to list is the IBF name inside the header, not the SD
         // card filename, so read it back out of the file itself.
-        char path[300];
-        snprintf(path, sizeof(path), "%s/%s", rootdir, fno.fname);
-
-        if (!readHeaderInfo(path, &entry->attr,
+        if (!readHeaderInfo(&dir, &fno, &entry->attr,
                             entry->rawname, sizeof(entry->rawname)))
         {
             // No usable header - fall back to the SD name minus ".mzf" so the
@@ -261,15 +302,8 @@ void establishFileList(const char* rootdir)
   _DEBUG("FileCount: %d\n", FileCount);
   for (uint8_t i = 0; i < FileCount; i++)
   {
-    char othername[IBF_NAME_MAX + 1];
-    memcpy(othername, FileList[i].rawname, sizeof(othername));
-    int n = strlen(othername);
-    for (int i = 0; i < n; i++)
-     if ((unsigned char)othername[i] < 32 ||
-        (unsigned char)othername[i] > 126)
-        othername[i] = '.';
-
-    _DEBUG("File %d: %s\n", i, othername);
+    // rawname is already plain ASCII (see parseHeaderInfo)
+    _DEBUG("File %d: %s\n", i, FileList[i].rawname);
   }
 }
 

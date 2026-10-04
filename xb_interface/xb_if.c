@@ -18,6 +18,15 @@
 #define PICO_TO_Z80_DATA     0xFFFC
 #define PICO_TO_Z80_FLAG     0xFFFD
 
+// Flag value that announces a byte in PICO_TO_Z80_DATA. Must match PICO_READY
+// in sharp-mz80k/FD_rom.s. It must not be 1: the Z80 clears this flag by
+// writing 0, but a Z80 write can occasionally be captured with the data from
+// the following bus cycle (see xb_if.pio). This can leave an opcode byte in
+// the flag. RCVBYTE treats any value other than 0 or PICO_READY as a
+// mis-captured clear and rewrites the flag, so PICO_READY must be chosen such
+// that it is unlikely to be produced by such a capture.
+#define PICO_READY           0xA5
+
 
 volatile uint16_t _Alignas(EB_BUFFER_LENGTH * 2) _eb_memory[EB_BUFFER_LENGTH] __attribute__((section(".uninitialized_dma_buffer")));
 
@@ -650,7 +659,7 @@ void sndbyte_z80(uint8_t odata)
     /* Ensure DATA write is globally visible before publishing ODATA */
     __dmb();
 
-    eb_set(PICO_TO_Z80_FLAG, 1);
+    eb_set(PICO_TO_Z80_FLAG, PICO_READY);
     /* Ensure DATA write is globally visible before publishing FLAG */
     __dmb();
 }

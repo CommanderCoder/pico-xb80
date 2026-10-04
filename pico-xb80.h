@@ -17,6 +17,9 @@ char* getRawName(uint8_t index);      // IBF name exactly as the header holds it
 char* getFileName(uint8_t index);     // filename on the SD card
 uint8_t getFileAttr(uint8_t index);   // MZF type byte
 
+char sharpToAscii(unsigned char c);           // Sharp ASCII lower case -> ASCII, '.' for anything else unprintable
+const char* sharpToAsciiDbg(const char* name); // whole name converted into a static buffer, for _DEBUG
+
 void establishFileList(const char* rootdir="/");
 
 void list_files_local(const char* extension, const char* rootdir="/"); // Diagnostic: Pico-side listing of the .MZF files, run by sdinit() after each mount

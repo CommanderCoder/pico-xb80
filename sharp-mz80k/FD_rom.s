@@ -66,7 +66,16 @@ MBUF        EQU 11B0H       ; Monitor work buffer - used by the ENT3 load hook
 Z80_TO_PICO_DATA    EQU 0FFFAh  ; Write data byte to PICO
 Z80_TO_PICO_FLAG    EQU 0FFFBh  ; Write 1 when data ready, PICO clears when read
 PICO_TO_Z80_DATA    EQU 0FFFCh  ; Read data byte from PICO
-PICO_TO_Z80_FLAG    EQU 0FFFDh  ; Read 1 when data ready, Z80 clears when read
+PICO_TO_Z80_FLAG    EQU 0FFFDh  ; Read PICO_READY when data ready, Z80 clears when read
+
+; Mailbox flag value the PICO writes when it has put a byte in
+; PICO_TO_Z80_DATA (xb_interface/xb_if.c). It is deliberately not 1: a Z80
+; write to the shadow memory can occasionally be captured with the data of
+; the FOLLOWING bus cycle (see the note in xb_if.pio), so the 0 that RCVBYTE
+; writes to clear the flag can land as an opcode byte instead. A distinctive
+; ready value lets RCVBYTE tell "PICO sent a byte" from "my clear went wrong"
+; and repair the latter rather than re-reading the previous byte.
+PICO_READY          EQU 0A5H
 
 ; Menu RAM Storage (High RAM, doesn't conflict with user programs)
 WORKING_STORE   EQU 0C800H  ; 33-byte buffer for the current entry from PICO
@@ -83,6 +92,7 @@ TYPE_MODE       EQU 0CB26H  ; 0 = all, 1 = BASIC, 2 = machine code, 3 = other
 FILE_ATTR       EQU 0CB27H  ; MZF type byte of the last entry fetched
 RUN_FLAG        EQU 0CB28H  ; 1 = execute after loading, 0 = load only
 DUMP_ADR        EQU 0CB29H  ; Working address for the P (print) display
+FILE_TOTAL      EQU 0CB2BH  ; Files on the card as of the last SD_FILECOUNT
 
 ; Constants
 ROWS_PER_PAGE   EQU 16      ; Files displayed per page
@@ -861,9 +871,8 @@ MENU_START:
         XOR  A
         LD   (FILTER_CHR), A    ; No letter filter
         LD   (TYPE_MODE), A     ; Show every file type
-        CALL RESET_VIEW
 
-        CALL GET_FILE_COUNT     ; Returns: A = count of files
+        CALL REFRESH_LIST       ; Returns: A = count of files
         OR   A
         JR   Z, NO_FILES
 
@@ -875,6 +884,22 @@ NO_FILES:
         CALL MON_MESSAGE
         CALL LETLN
         JP   MONITOR_80K
+
+; ============================================================================
+; REFRESH_LIST - Rescan the card, then reset the view onto the new listing
+; ============================================================================
+; Outputs: A = FILE_TOTAL = files on the card
+; SD_FILECOUNT makes the PICO rebuild its listing, which on a slow card with a
+; few hundred files is the most expensive thing the menu does. It is only
+; asked for here: on entry to the menu, and after an operation that changed
+; the card. Paging and filtering work from FILE_TOTAL instead.
+; ============================================================================
+REFRESH_LIST:
+        CALL GET_FILE_COUNT
+        LD   (FILE_TOTAL), A
+        CALL RESET_VIEW
+        LD   A, (FILE_TOTAL)
+        RET
 
 ; ============================================================================
 ; RESET_VIEW - Back to page 0, top row, cache invalidated
@@ -1272,7 +1297,7 @@ GP_LOAD:
         XOR  A
         LD   (CACHED_COUNT), A
 
-        CALL GET_FILE_COUNT
+        LD   A, (FILE_TOTAL)
         LD   C, A               ; C = total files on the card
         LD   B, 0               ; B = PICO file index
 
@@ -1713,6 +1738,7 @@ DO_ASTART:
         CALL SEND_INDEX_CMD
         RET  C                  ; Nothing selected
         JP   NZ, MENU_ERR
+        CALL REFRESH_LIST       ; 0000.mzf may be new to the listing
         LD   DE, MSG_ASOK
         JP   MENU_MSG
 
@@ -1746,7 +1772,7 @@ DD_SEND:
         CALL RCVBYTE
         AND  A
         JR   NZ, DD_NOTOK
-        CALL RESET_VIEW         ; The listing changed - rebuild it
+        CALL REFRESH_LIST       ; The listing changed - rebuild it
         LD   DE, MSG_DELOK
         JP   MENU_MSG
 DD_NOTOK:
@@ -1779,7 +1805,7 @@ DO_RENAME:
         CALL RCVBYTE            ; Rename result
         AND  A
         JP   NZ, MENU_ERR
-        CALL RESET_VIEW
+        CALL REFRESH_LIST
         LD   DE, MSG_RENOK
         JP   MENU_MSG
 DR_ABORT:
@@ -1811,7 +1837,7 @@ DO_COPY:
         CALL RCVBYTE            ; Copy result
         AND  A
         JP   NZ, MENU_ERR
-        CALL RESET_VIEW
+        CALL REFRESH_LIST
         LD   DE, MSG_CPYOK
         JP   MENU_MSG
 DC_ABORT:
@@ -1912,19 +1938,45 @@ DP_END:
 ; ============================================================================
 
 ; ============================================================================
-; COMMS_INIT - Synchronise the mailbox: Z80 empties first, then waits
+; COMMS_INIT - Synchronise the mailbox: both directions marked empty
+; ============================================================================
+; Called at the start of a command, when no exchange is in progress, so a
+; byte still sitting in the PICO->Z80 mailbox can only be left over from an
+; exchange that was abandoned (SHIFT+BREAK, a reset, a failed handshake).
+; It is discarded here rather than waited on, otherwise the only way out of
+; a stale flag is a power cycle.
 ; ============================================================================
 COMMS_INIT:
-        LD   A, 0
+        XOR  A
         LD   (Z80_TO_PICO_FLAG), A
-WAIT_EMPTY_PICO:
-        LD   A, (PICO_TO_Z80_FLAG)
-        OR   A
-        JR   NZ, WAIT_EMPTY_PICO
+        CALL CLEAR_PICO_FLAG
         RET
 
 ; ============================================================================
+; CLEAR_PICO_FLAG - Write 0 to PICO_TO_Z80_FLAG until it reads back clean
+; ============================================================================
+; The read back may legitimately show PICO_READY: the PICO writes its next
+; byte the moment it sees the flag drop. That is left alone. Anything else
+; is a mis-captured write, so it is written again.
+; ============================================================================
+CLEAR_PICO_FLAG:
+        XOR  A
+        LD   (PICO_TO_Z80_FLAG), A
+        LD   A, (PICO_TO_Z80_FLAG)
+        OR   A
+        RET  Z                  ; Landed
+        CP   PICO_READY
+        RET  Z                  ; PICO already has the next byte in
+        JR   CLEAR_PICO_FLAG
+
+; ============================================================================
 ; SNDBYTE - Send byte A to PICO via MAILBOX with handshake
+; ============================================================================
+; The data byte is read back and rewritten until it holds, since only the
+; Z80 touches PICO_TO_Z80_DATA until the flag goes up. The flag itself is
+; not verified: the PICO accepts any non-zero value and clears it as soon
+; as it has read the byte, so a read back cannot tell "consumed" from
+; "never landed".
 ; ============================================================================
 SNDBYTE:
         PUSH BC
@@ -1933,8 +1985,12 @@ SNDBYTE_WAIT:
         LD   A, (Z80_TO_PICO_FLAG)
         OR   A
         JR   NZ, SNDBYTE_WAIT   ; Wait for the mailbox to drain
+SNDBYTE_DATA:
         LD   A, C
         LD   (Z80_TO_PICO_DATA), A
+        LD   A, (Z80_TO_PICO_DATA)
+        CP   C
+        JR   NZ, SNDBYTE_DATA   ; Mis-captured - write it again
         LD   A, 1
         LD   (Z80_TO_PICO_FLAG), A
         POP  BC
@@ -1943,16 +1999,25 @@ SNDBYTE_WAIT:
 ; ============================================================================
 ; RCVBYTE - Receive a byte from PICO via MAILBOX into A
 ; ============================================================================
+; Waits for the flag to read exactly PICO_READY. A flag that is neither 0
+; nor PICO_READY is an earlier clear of ours that was captured with the
+; wrong data, so it is cleared again here; the PICO is still waiting for
+; that 0 before it will send anything.
+; ============================================================================
 RCVBYTE:
         PUSH BC
 RCVBYTE_WAIT:
         LD   A, (PICO_TO_Z80_FLAG)
+        CP   PICO_READY
+        JR   Z, RCVBYTE_GOT     ; Data has arrived
         OR   A
-        JR   Z, RCVBYTE_WAIT    ; Wait for data to arrive
+        JR   Z, RCVBYTE_WAIT    ; Nothing yet
+        CALL CLEAR_PICO_FLAG    ; Our clear went wrong - repair it
+        JR   RCVBYTE_WAIT
+RCVBYTE_GOT:
         LD   A, (PICO_TO_Z80_DATA)
         LD   C, A
-        XOR  A
-        LD   (PICO_TO_Z80_FLAG), A
+        CALL CLEAR_PICO_FLAG    ; Hand the mailbox back, verified
         LD   A, C
         POP  BC
         RET

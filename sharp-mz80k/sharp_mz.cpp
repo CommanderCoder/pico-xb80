@@ -632,7 +632,7 @@ void f_load(void)
 {
   char i_name[40];
   recv_name(i_name, sizeof(i_name));
-  _DEBUG("%s\n", i_name);
+  _DEBUG("%s\n", sharpToAsciiDbg(i_name));
 
   char f_name[300];
   if (resolve_name(i_name, f_name, sizeof(f_name), false))
@@ -716,7 +716,7 @@ void astart(void)
 {
   char i_name[40];
   recv_name(i_name, sizeof(i_name));
-  _DEBUG("astart: %s\n", i_name);
+  _DEBUG("astart: %s\n", sharpToAsciiDbg(i_name));
 
   char path[300];
   if (resolve_name(i_name, path, sizeof(path), false))
@@ -797,7 +797,7 @@ void dirlist(void)
   char c_name[40];
   recv_name(c_name, sizeof(c_name));
 
-  _DEBUG("dirlist: comparison string: %s\n", c_name);
+  _DEBUG("dirlist: comparison string: %s\n", sharpToAsciiDbg(c_name));
 
   establishFileList(ROOT_DIR);
   const uint8_t count = getFileCount();
@@ -931,7 +931,7 @@ static void ren_core(const char *path)
 
   if (ibf_name_taken(n_name, path))
   {
-    _DEBUG("%s already exists\n", n_name);
+    _DEBUG("%s already exists\n", sharpToAsciiDbg(n_name));
     sndbyte(0xFF);
     return;
   }
@@ -1080,7 +1080,7 @@ void f_dump(void)
   recv_name(i_name, sizeof(i_name));
   char path[300];
 
-  _DEBUG("fname %s\n", i_name);
+  _DEBUG("fname %s\n", sharpToAsciiDbg(i_name));
 
   if (resolve_name(i_name, path, sizeof(path), false))
   {
@@ -1174,7 +1174,7 @@ static void copy_core(const char *f_name)
         }
         else
         {
-          _DEBUG("%s not writable\n", new_name);
+          _DEBUG("%s not writable\n", sharpToAsciiDbg(new_name));
 
           // Send status code (Error)
           sndbyte(0xF1);
@@ -1192,7 +1192,7 @@ static void copy_core(const char *f_name)
     }
     else
     {
-      _DEBUG("%s already exists\n", new_name);
+      _DEBUG("%s already exists\n", sharpToAsciiDbg(new_name));
 
       // Send status code (Error - file already exists)
       sndbyte(0xF1);
@@ -1208,7 +1208,7 @@ void f_copy(void)
   recv_name(i_name, sizeof(i_name));
   char path[300];
 
-  _DEBUG("copy %s\n", i_name);
+  _DEBUG("copy %s\n", sharpToAsciiDbg(i_name));
 
   if (resolve_name(i_name, path, sizeof(path), false))
   {
@@ -1251,7 +1251,7 @@ void mon_whead(void){
   }
 
   addrootdir(m_name_copy, m_name, sizeof(m_name_copy));
-      _DEBUG("write to %s\n", m_name_copy);
+      _DEBUG("write to %s\n", sharpToAsciiDbg(m_name_copy));
 
   
   // Add .MZF for DOS filenames
@@ -1261,7 +1261,7 @@ void mon_whead(void){
   // Delete the file if it exists
   FILINFO fno;
   if (g_fatfs->exists(m_name_copy,&fno) == FR_OK){
-      _DEBUG("removing %s\n", m_name_copy);
+      _DEBUG("removing %s\n", sharpToAsciiDbg(m_name_copy));
     g_fatfs->remove(m_name_copy);
   }
   stillOpen = false;
@@ -1338,7 +1338,7 @@ void mon_lhead(void){
   
   // Get the IBF filename BASIC asked for
   recv_name(m_name, sizeof(m_name));
-  _DEBUG("looking for header for '%s' in '%s'\n", m_name, ROOT_DIR);
+  _DEBUG("looking for header for '%s' in '%s'\n", sharpToAsciiDbg(m_name), ROOT_DIR);
 
   // Match on the IBF name inside the header, not the SD card filename.
   // A leading-substring match is allowed so a name can be abbreviated after
@@ -1398,7 +1398,7 @@ void mon_lhead(void){
 void mon_ldata(void){
 
   // addrootdir(m_name_copy, m_name, sizeof(m_name_copy));
-    _DEBUG("looking for data for '%s'\n",m_name_copy);
+    _DEBUG("looking for data for '%s'\n", sharpToAsciiDbg(m_name_copy));
 
     /** CHECK THE FILE EXISTS STILL */
 
@@ -1606,14 +1606,15 @@ void mzcmd_commandwait()
       boot();
       break;
     case FILECOUNT:
-
       println("FILE COUNT START");
+      // Scan first, then answer: the status and the count go out back to
+      // back like every other exchange. Sending the status before the scan
+      // left the Z80 polling an idle mailbox for the whole scan and it was
+      // the one exchange that intermittently delivered a wrong count.
+      establishFileList(ROOT_DIR);
       // Sending status code (OK)
       sndbyte(0x00);
-
-     establishFileList(ROOT_DIR);
-     sndbyte(getFileCount()); // single byte - count is clamped to 255
-
+      sndbyte(getFileCount()); // single byte - count is clamped to 255
       break;
     case FILEINFO:
       println("FILE INFO START");
