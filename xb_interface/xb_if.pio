@@ -29,7 +29,19 @@ https://copilot.microsoft.com/shares/5pAqiwKpG3UoPwfFo242L
 // GPIO 31 = physical pin EXT1_37
 // GPIO 32 = physical pin EXT2_3
 
-.define ADDR_DELAY 12
+; PIO cycles to wait after /RD falls before latching the address (about
+; 207ns at the default 150MHz clock - the most one instruction's delay field
+; holds). 20 (~133ns) cured *FDD but not *FDF, whose RCVBYTE loop has more
+; address lines rising between cycles. The Z80's address lines rise slowly
+; (NMOS outputs pull up weakly, then the ribbon) and are driven only ~250ns
+; before /RD falls on an opcode fetch. Latched at once, a line still rising
+; was read as 0: *FDD caught a read of FFFD served from FAFD (A8 and A10
+; still low, the previous address being FAFB), and the same fault on an
+; opcode fetch crashed the Z80. It only showed while the PICO was busy
+; running flash code, which shifts the input thresholds slightly. The Z80
+; samples read data at least 750ns after /RD falls, and late_rd flags it if
+; this delay plus the DMA round trip ever runs past the end of the cycle.
+.define ADDR_DELAY 31
 
 ; NOTE - NMREQ/NIOREQ are wired in (captured in the 32-pin snapshot in
 ; eb2_write, see below) but neither program actually branches on them: both
@@ -50,7 +62,7 @@ https://copilot.microsoft.com/shares/5pAqiwKpG3UoPwfFo242L
 .program eb2_read
 .wrap_target
 loop:  wait    1 gpio, PIN_NRD
-       wait    0 gpio, PIN_NRD        
+       wait    0 gpio, PIN_NRD [ADDR_DELAY] ; let slow address lines settle
 
         mov     isr, x        ; push top 15 bits of the buffer address (in X) onto ISR
         in      pins, 16       ; A0-A15
@@ -66,8 +78,10 @@ loop:  wait    1 gpio, PIN_NRD
                                     ; safe while pins are inputs - value is latched ready
         out     y, 1                     ; get the read-enabled flag
         jmp     !y loop ; no read enable if y is 0
+        jmp     pin, late_rd        ; /RD already high: the data came too late (see below)
 
     // READ
+drive:
         mov     osr,  !null
         out     pindirs, 8          ; set direction to output
 
@@ -77,6 +91,13 @@ loop:  wait    1 gpio, PIN_NRD
         out     pindirs, 8          ; data pins → INPUT (high-Z)
 
 .wrap
+
+; DIAGNOSTIC: the DMA round trip outlasted the Z80's read, so the Z80 has
+; already sampled the bus. Raise PIO IRQ flag 0 (sticky, polled by
+; xb_if_late_flags()) and carry on exactly as before.
+late_rd:
+        irq     nowait 0
+        jmp     drive
 
 
 
@@ -111,6 +132,8 @@ startw:
     mov     osr, isr
     out     null, 8            ; discard old data byte
     out     y, 8               ; Y = old permission byte — kept for the merge below
+    jmp     pin, late_w        ; /WR already high: the data below is sampled too late
+sample_w:
 
     ; WARNING - tried and reverted, left here as a note for next time:
     ;
@@ -160,6 +183,13 @@ push_backw:
     push    noblock           ; ISR (original entry, untouched) → RX FIFO → write_data_chan re-arms chain
 
 .wrap
+
+; DIAGNOSTIC: as late_rd, for a write whose data is sampled after /WR has
+; risen - the "captured with the data of the following cycle" case. PIO IRQ
+; flag 0 on this PIO.
+late_w:
+    irq     nowait 0
+    jmp     sample_w
 
 
 

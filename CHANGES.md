@@ -431,6 +431,98 @@ Z80 RAM that the BASIC-resident hooks can also use.
 - Full Pico firmware links clean via `ninja`.
 - **Not run on hardware.**
 
+## `*FDF` stalls traced to bus noise; `*FDD` mailbox diagnostic
+
+### The diagnostic
+
+`*FDD` started as a layered test: an idle check, raw write/read-back of the mailbox
+bytes, a write burst, and then (through a new PICO command `0xAF`, `MAILBOX_DIAG`) an ack,
+an echo, and streams in both directions. The Z80 side used its own `DG_SND`/`DG_RCV`/`DG_CLR`.
+These time out instead of hanging, read back and classify every clear, and confirm every
+flag read with a second one. The PICO side used `xb_if_sndbyte_timeout`/
+`xb_if_recbyte_timeout`, so an abandoned run returns to the command loop after 3s. For
+the investigation it also put load on the test: an SD scan before the ack and sector
+reads during the streams.
+
+Once the fault was fixed, it was cut down to what finds poor wiring and grounding:
+
+- **RAM:** write and read back `FFFA`, `FFFC` and `FFFD`.
+- **ECHO:** 256 lockstep round trips. Before each reply the PICO spends 2ms printing over
+  USB, because the fault only showed while the PICO was busy running flash code.
+- **Two counters:** `BAD` (writes that did not land as written) and `GHOST` (flag reads
+  that the next read contradicted).
+
+`MAILBOX_DIAG` is dispatched before the `sd_missing` check, so no card is needed.
+
+All of `*FDD` is behind the CMake option `FDD_DIAG`, which is off by default. Turning it
+on passes `-DFDD_DIAG` to sjasmplus (`IFDEF FDD_DIAG` in `FD_rom.s`) and defines
+`FDD_DIAG` for the PICO code (`mailbox_diag()`, the timed send/receive and
+`xb_if_late_flags()`). The default ROM ends at `FCAB`; with the test it ends at `FEA8`.
+
+### What it found
+
+- **Fault-free without load.** All steps passed with every counter at 0.
+- **The scan made it fail.** In step 3, while the Z80 polled the empty mailbox, one
+  read came back as `A5` (`PICO_READY`). The Z80 took a byte that was never sent, read
+  the stale `FFFC`, and moved on without the PICO. This is the original `*FDF`
+  symptom: the ack read twice, the count taken as 0, and `NO FILES FOUND`.
+- **Not caused by:** SD bus activity (1000 raw sector reads at 12.5MHz or 1MHz), DMA or
+  `memcpy` load, or interrupt or core 1 starvation (the bus path uses neither).
+  DMA bus priority made no difference.
+- **What triggers it:** the PICO running a lot of varied, uncached code from flash.
+  The scan with USB stdio off, and a plain `printf` flood with the card idle, both
+  failed.
+- **Not timing.** New late-cycle detectors in `xb_if.pio` (`late_rd`/`late_w`, read
+  by `xb_if_late_flags()`) never fired. The PIO answered every read and sampled every
+  write before the Z80 ended the cycle.
+- **The bad value was always `A5`, and it was an address fault, not a data fault.** The
+  ghost read of `FFFD` returned the byte at `FAFD`, the `A5` operand of the
+  `CP PICO_READY` that follows the read. `FAFD` differs from `FFFD` only in A8 and A10,
+  and the cycle before was the operand fetch at `FAFB`, where both are 0. The read state
+  machine latched the address the moment `/RD` fell, before those lines had finished
+  rising. NMOS Z80 outputs pull up weakly, and there is a ribbon on top, so 0→1 edges are
+  slow. On an opcode fetch the address leads `/RD` by only about 250ns, and a busy PICO
+  shifts its input thresholds enough to tip the balance. The same fault on an opcode
+  fetch crashed the Z80, which is why a double read of the flag did not help.
+
+**Cause: signal integrity on the address lines.** The board has no bus buffers (RP2350
+GPIOs straight onto the bus over a ribbon), and the ribbon had **one** ground wire.
+
+### Fixes
+
+- **More ground wires** between the MZ-80K and the board. This took the `printf` flood
+  from failing every time to passing, but the scan still failed. For the next revision:
+  all connector grounds used, a buffer on the bus, and stronger pull-ups on the address
+  lines so they rise faster.
+- **Address-settle delay in `eb2_read`** (`ADDR_DELAY` in `xb_if.pio`): 31 PIO cycles,
+  about 207ns, between `/RD` falling and latching the address. 20 cycles cured `*FDD`
+  but not `*FDF`. How likely the fault is depends on which address lines rise, and
+  `RCVBYTE`'s loop at `FC5x` has A8 and A9 both rising into `FFFD`. The Z80 samples read
+  data at least 750ns after `/RD` falls, and the `late_rd` flag reports it if the delay
+  plus the DMA round trip ever overruns. It never has.
+- **Data pins D0–D7 drive at 12mA** instead of 4mA (`eb_gpio_init()`), slow slew kept.
+- **`RCVBYTE` reads the flag twice** and only takes a byte when both reads show
+  `PICO_READY`. This is a cheap safety net.
+- **`CLEAR_PICO_FLAG` verifies again.** It reads back and rewrites a mis-captured clear,
+  but only after a second read confirms the odd value, so a bad read cannot trigger a
+  rewrite that wipes out a byte the PICO has just sent. A read back of `PICO_READY` is
+  still taken as the PICO's next byte. A lost clear would look the same, but `*FDD` never
+  saw one.
+- **`*FDD` became a wiring test** (see above), counting `BAD` writes and `GHOST` reads.
+- **The `STALL` report shows where the Z80 is.** It samples the address the read chain
+  last served, which includes every opcode fetch.
+
+Note when testing: a failed exchange leaves the PICO stuck in `xb_if_sndbyte()` (which
+has no timeout), and every later command then fails until the PICO is reset. Power-cycle
+both sides between failed runs.
+
+Cutting `*FDD` down freed the ROM space that the double read and the verified clear
+needed.
+
+- Assembles clean, full firmware links clean via `ninja`.
+- On hardware: `*FDD` passes repeatedly under the scan load, and `*FDF` works on the
+  157-file card after a power cycle.
+
 ## Pre-existing bug found: `f_save` wrote a malformed header
 
 `f_save()` wrote the type byte, the 17-byte name, and then **an extra null** before the

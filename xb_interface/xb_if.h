@@ -206,6 +206,16 @@ extern void xb_if_comms_init();
 extern uint8_t xb_if_recbyte();
 extern void xb_if_sndbyte(uint8_t response);
 
+#ifdef FDD_DIAG
+// Timed variants for the mailbox diagnostic (*FDD): give up after
+// timeout_us rather than wait forever. recbyte returns -1 on timeout.
+extern bool xb_if_sndbyte_timeout(uint8_t response, uint32_t timeout_us);
+extern int xb_if_recbyte_timeout(uint32_t timeout_us);
+// Bit 0: a Z80 read answered after /RD rose; bit 1: a Z80 write sampled
+// after /WR rose. Sticky until cleared.
+extern uint32_t xb_if_late_flags(bool clear);
+#endif
+
 
 #ifdef __cplusplus
 }

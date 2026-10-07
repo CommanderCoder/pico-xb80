@@ -22,9 +22,9 @@
 // in sharp-mz80k/FD_rom.s. It must not be 1: the Z80 clears this flag by
 // writing 0, but a Z80 write can occasionally be captured with the data from
 // the following bus cycle (see xb_if.pio). This can leave an opcode byte in
-// the flag. RCVBYTE treats any value other than 0 or PICO_READY as a
-// mis-captured clear and rewrites the flag, so PICO_READY must be chosen such
-// that it is unlikely to be produced by such a capture.
+// the flag. CLEAR_PICO_FLAG treats a confirmed value other than 0 or
+// PICO_READY as a mis-captured clear and rewrites it, so PICO_READY must be
+// chosen such that it is unlikely to be produced by such a capture.
 #define PICO_READY           0xA5
 
 
@@ -75,6 +75,15 @@ static void eb_gpio_init()
         gpio_pull_up(i);
     }
 
+    // The data pins drive the MZ-80K's TTL bus directly over the ribbon,
+    // with no buffer, so give them more than the default 4mA. (The bad reads
+    // *FDD found turned out to be address timing - see ADDR_DELAY in
+    // xb_if.pio - but the extra drive margin costs nothing.) Slew is left
+    // slow to limit ringing on the ribbon.
+    for (int i = PIN_D0; i < PIN_D0 + DATA_COUNT; i++) {
+        gpio_set_drive_strength(i, GPIO_DRIVE_STRENGTH_12MA);
+    }
+
 }
 
 // PIO
@@ -101,6 +110,7 @@ static void eb2_read_program_init()
     pio_sm_config c = eb2_read_program_get_default_config(offset);
     sm_config_set_in_pins(&c, PIN_A0); // starting here
     sm_config_set_out_pins(&c, PIN_D0, DATA_COUNT);
+    sm_config_set_jmp_pin(&c, PIN_NRD); // late_rd check
 
     sm_config_set_in_shift(&c, false, false, 0);
 
@@ -618,28 +628,62 @@ void xb_if_start()
 
 
 
-// TEMPORARY DIAGNOSTIC: fires every EB_STALL_THRESHOLD spins while a mailbox
-// wait loop below is stalled, dumping the flag byte we're waiting on plus the
-// write DMA chain's last-captured-address vs current-write-target (same pair
-// the earlier "addr chain" diagnostic compared) to help catch a Z80 write
-// (typically the PICO_TO_Z80_FLAG/Z80_TO_PICO_FLAG clear in RCVBYTE/SNDBYTE)
-// that never landed. Does NOT change behavior — the caller keeps waiting.
-// Only wired into sndbyte_z80 at present; the recbyte_z80 call is commented
-// out. Remove once the FDL stall is root-caused.
+// Prints the four mailbox bytes and the write DMA chain's last-captured
+// address vs its current write target; they differ only while a Z80 write is
+// in flight, so a persistent MISMATCH means the chain has lost step.
+static void mailbox_report(const char *where)
+{
+    uint16_t z_captured = (uint16_t)((dma_hw->ch[write_read_data_chan].read_addr >> 1) & 0xFFFF);
+    uint16_t z_target   = (uint16_t)((dma_hw->ch[write_data_chan].write_addr >> 1) & 0xFFFF);
+
+    printf("%s: FFFA=%02X FFFB=%02X FFFC=%02X FFFD=%02X | write chain: "
+           "last captured 0x%04X, write target 0x%04X%s\n", where,
+           eb_get(Z80_TO_PICO_DATA), eb_get(Z80_TO_PICO_FLAG),
+           eb_get(PICO_TO_Z80_DATA), eb_get(PICO_TO_Z80_FLAG),
+           z_captured, z_target, (z_captured != z_target) ? "  <-- MISMATCH" : "");
+}
+
+// Fires every EB_STALL_THRESHOLD spins while a mailbox wait loop below is
+// stalled - normally because the Z80 has given up on the exchange or
+// crashed. Does not change behaviour: the caller keeps waiting.
 #define EB_STALL_THRESHOLD 2000000u
 
-static void eb_stall_report(const char *where, uint16_t flag_addr, uint16_t data_addr)
+static void eb_stall_report(const char *where)
 {
-    uint32_t rd = dma_hw->ch[write_read_data_chan].read_addr;
-    uint32_t wr = dma_hw->ch[write_data_chan].write_addr;
-    uint16_t z_captured = (uint16_t)((rd >> 1) & 0xFFFF);
-    uint16_t z_target   = (uint16_t)((wr >> 1) & 0xFFFF);
+    mailbox_report(where);
 
-    printf("STALL in %s: FLAG=0x%02X DATA=0x%02X | "
-           "write chain: last captured addr=0x%04X, current write target=0x%04X%s\n",
-           where, eb_get(flag_addr), eb_get(data_addr),
-           z_captured, z_target,
-           (z_captured != z_target) ? "  <-- MISMATCH" : "");
+    // Where is the Z80? Every read it makes, opcode fetches included, passes
+    // through the read chain, so sampling the address that chain last served
+    // shows the code it is looping in. Distinct addresses, most seen first.
+    enum { SLOTS = 12, SAMPLES = 20000 };
+    uint16_t addr[SLOTS];
+    uint32_t hits[SLOTS];
+    int n = 0;
+    for (int i = 0; i < SAMPLES; i++)
+    {
+        uint16_t a = (uint16_t)((dma_hw->ch[read_data_chan].read_addr >> 1) & 0xFFFF);
+        int k = 0;
+        while (k < n && addr[k] != a) k++;
+        if (k == n)
+        {
+            if (n == SLOTS) continue;
+            addr[n] = a;
+            hits[n] = 0;
+            n++;
+        }
+        hits[k]++;
+        busy_wait_us_32(1);
+    }
+    printf("  Z80 reads:");
+    for (int i = 0; i < n; i++)
+    {
+        int best = i;
+        for (int j = i + 1; j < n; j++) if (hits[j] > hits[best]) best = j;
+        uint16_t ta = addr[i]; addr[i] = addr[best]; addr[best] = ta;
+        uint32_t th = hits[i]; hits[i] = hits[best]; hits[best] = th;
+        printf(" %04X(%lu)", addr[i], (unsigned long)hits[i]);
+    }
+    printf("\n");
 }
 
 void xb_if_sndbyte(uint8_t odata)
@@ -651,7 +695,7 @@ void xb_if_sndbyte(uint8_t odata)
     {
         // Tight loop waiting for Z80 ACK
         if ((++spins % EB_STALL_THRESHOLD) == 0) {
-            eb_stall_report("sndbyte_z80 (waiting for PICO_TO_Z80_FLAG==0)", PICO_TO_Z80_FLAG, PICO_TO_Z80_DATA);
+            eb_stall_report("STALL in sndbyte (waiting for PICO_TO_Z80_FLAG==0)");
         }
     }
 
@@ -676,7 +720,7 @@ uint8_t xb_if_recbyte()
         // sleep_ms(1);
         // __dmb();
         if ((++spins % EB_STALL_THRESHOLD) == 0) {
-            // eb_stall_report("recbyte_z80 (waiting for Z80_TO_PICO_FLAG!=0)", Z80_TO_PICO_FLAG, Z80_TO_PICO_DATA);
+            // eb_stall_report("STALL in recbyte (waiting for Z80_TO_PICO_FLAG!=0)");
         }
     }
 
@@ -691,3 +735,65 @@ uint8_t xb_if_recbyte()
     return idata;
 }
  
+
+#ifdef FDD_DIAG
+// ============================================================================
+// MAILBOX DIAGNOSTIC SUPPORT (*FDD)
+// ============================================================================
+// Same handshakes as xb_if_sndbyte/xb_if_recbyte, but they give up after
+// timeout_us so a Z80 that abandons the diagnostic part way through cannot
+// leave this side stuck. On a timeout the four mailbox bytes are reported.
+
+bool xb_if_sndbyte_timeout(uint8_t odata, uint32_t timeout_us)
+{
+    absolute_time_t until = make_timeout_time_us(timeout_us);
+    while (eb_get(PICO_TO_Z80_FLAG) != 0)
+    {
+        if (time_reached(until))
+        {
+            mailbox_report("sndbyte timeout (Z80 never cleared FFFD)");
+            return false;
+        }
+    }
+
+    eb_set(PICO_TO_Z80_DATA, odata);
+    __dmb();
+    eb_set(PICO_TO_Z80_FLAG, PICO_READY);
+    __dmb();
+    return true;
+}
+
+int xb_if_recbyte_timeout(uint32_t timeout_us)
+{
+    absolute_time_t until = make_timeout_time_us(timeout_us);
+    while (eb_get(Z80_TO_PICO_FLAG) == 0)
+    {
+        if (time_reached(until))
+        {
+            mailbox_report("recbyte timeout (Z80 never set FFFB)");
+            return -1;
+        }
+    }
+
+    uint8_t idata = eb_get(Z80_TO_PICO_DATA);
+    __dmb();
+    eb_set(Z80_TO_PICO_FLAG, 0);
+    __dmb();
+    return idata;
+}
+
+
+// Late-cycle flags raised by late_rd/late_w in xb_if.pio: bit 0 = a Z80 read
+// was answered after /RD had already risen, bit 1 = a Z80 write was sampled
+// after /WR had risen. Sticky until cleared.
+uint32_t xb_if_late_flags(bool clear)
+{
+    uint32_t f = (eb2_dataread_pio->irq & 1u) | ((eb2_datawrite_pio->irq & 1u) << 1);
+    if (clear)
+    {
+        eb2_dataread_pio->irq = 1u;
+        eb2_datawrite_pio->irq = 1u;
+    }
+    return f;
+}
+#endif // FDD_DIAG

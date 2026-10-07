@@ -61,6 +61,15 @@ add_executable(pico-xb80
     sharp-mz80k/sharp_mz.cpp
 )
 
+# *FDD bus wiring test: FDDIAG in FD_rom.s and mailbox_diag() on the PICO.
+# Off by default so it takes no ROM space; configure with -DFDD_DIAG=ON to
+# build it into both the FD ROM and the firmware.
+option(FDD_DIAG "Build the *FDD bus wiring test into the FD ROM and firmware" OFF)
+if(FDD_DIAG)
+    set(ROM_ASM_DEFINES -DFDD_DIAG)
+    target_compile_definitions(pico-xb80 PRIVATE FDD_DIAG=1)
+endif()
+
 pico_set_program_name(pico-xb80 "pico-xb80")
 pico_set_program_version(pico-xb80 "0.1")
 
@@ -85,7 +94,7 @@ add_custom_command(
     WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/sharp-mz80k"
 
 # 2. Quote paths to tools and outputs so spaces in the project path are safe
-    COMMAND "${CMAKE_CURRENT_LIST_DIR}/tools/sjasmplus" FD_rom.s --lst --raw=${ROM_BIN_OUTPUT}
+    COMMAND "${CMAKE_CURRENT_LIST_DIR}/tools/sjasmplus" ${ROM_ASM_DEFINES} FD_rom.s --lst --raw=${ROM_BIN_OUTPUT}
     COMMAND python3 "${CMAKE_CURRENT_LIST_DIR}/tools/bin2header.py" "${ROM_BIN_OUTPUT}" "${ROM_HEADER_OUTPUT}"
     
 # 3. Quote the list variable so CMake expands it correctly

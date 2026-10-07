@@ -17,6 +17,7 @@
 ;   *FDS saddr eaddr xaddr name   save a memory block
 ;   *FDM saddr               dump memory, 128 bytes per screen
 ;   *FDW saddr hexbytes      write hex bytes into memory
+;   *FDD                     bus wiring test (only when built with FDD_DIAG)
 ;
 ; File menu keys (see OPERATING.md):
 ;   W/S move, , / . page, X or ENTER run, L load only, H help, F filter,
@@ -71,10 +72,10 @@ PICO_TO_Z80_FLAG    EQU 0FFFDh  ; Read PICO_READY when data ready, Z80 clears wh
 ; Mailbox flag value the PICO writes when it has put a byte in
 ; PICO_TO_Z80_DATA (xb_interface/xb_if.c). It is deliberately not 1: a Z80
 ; write to the shadow memory can occasionally be captured with the data of
-; the FOLLOWING bus cycle (see the note in xb_if.pio), so the 0 that RCVBYTE
-; writes to clear the flag can land as an opcode byte instead. A distinctive
-; ready value lets RCVBYTE tell "PICO sent a byte" from "my clear went wrong"
-; and repair the latter rather than re-reading the previous byte.
+; the FOLLOWING bus cycle (see the note in xb_if.pio), so the 0 that
+; CLEAR_PICO_FLAG writes can land as an opcode byte instead. A distinctive
+; ready value lets it tell "PICO sent the next byte" from "my clear went
+; wrong" and rewrite the latter rather than leave the PICO waiting.
 PICO_READY          EQU 0A5H
 
 ; Menu RAM Storage (High RAM, doesn't conflict with user programs)
@@ -93,6 +94,18 @@ FILE_ATTR       EQU 0CB27H  ; MZF type byte of the last entry fetched
 RUN_FLAG        EQU 0CB28H  ; 1 = execute after loading, 0 = load only
 DUMP_ADR        EQU 0CB29H  ; Working address for the P (print) display
 FILE_TOTAL      EQU 0CB2BH  ; Files on the card as of the last SD_FILECOUNT
+
+    IFDEF FDD_DIAG
+; *FDD diagnostic working storage
+DG_BAD          EQU 0CB40H  ; Writes that did not land as written
+DG_GHOST        EQU 0CB42H  ; Flag reads that the next read contradicted
+DG_ERRS         EQU 0CB44H  ; Mismatches in the current test
+DG_EXP          EQU 0CB46H  ; First mismatch: expected ...
+DG_GOT          EQU 0CB47H  ; ... and what was read instead
+DG_IDX          EQU 0CB48H  ; Echo counter, shown on a timeout
+DG_VARS         EQU 09H     ; Bytes from DG_BAD to clear on entry
+DG_SP           EQU 0CB4AH  ; Stack pointer to unwind to on a timeout
+    ENDIF
 
 ; Constants
 ROWS_PER_PAGE   EQU 16      ; Files displayed per page
@@ -129,6 +142,9 @@ SD_REN_IDX      EQU 0A4H    ; Rename file at index
 SD_DUMP_IDX     EQU 0A5H    ; Dump file at index
 SD_COPY_IDX     EQU 0A6H    ; Copy file at index
 SD_ASTART_IDX   EQU 0A7H    ; Copy file at index over 0000.mzf
+    IFDEF FDD_DIAG
+SD_DIAG         EQU 0AFH    ; Bus wiring test (*FDD)
+    ENDIF
 
 ; ============================================================================
 ; ROM Start (0xF000) - TAPE LOADER BYPASS with File I/O Handlers
@@ -546,6 +562,10 @@ FDS1:
         JP   Z, FDMEM
         CP   'W'                ; *FDW - write memory
         JP   Z, FDWRITE
+    IFDEF FDD_DIAG
+        CP   'D'                ; *FDD - bus wiring test
+        JP   Z, FDDIAG
+    ENDIF
 
         LD   DE, MSG_CMD
         CALL MON_MESSAGE
@@ -1933,6 +1953,320 @@ DP_END:
         CALL DRAW_SCREEN
         RET
 
+    IFDEF FDD_DIAG
+; Built only with FDD_DIAG (cmake -DFDD_DIAG=ON), so it costs no ROM space
+; otherwise.
+; ============================================================================
+; FDDIAG - *FDD wiring test for the bus between the MZ-80K and the PICO
+; ============================================================================
+; Poor wiring or grounding shows up as bytes that change on their way across
+; the unbuffered bus, mostly while the PICO is busy. Two tests:
+;   RAM   each mailbox byte (FFFA, FFFC, FFFD) written and read back 1024
+;         times, with no PICO protocol: data lines, write capture, reads
+;   ECHO  256 lockstep round trips through the PICO (SD_DIAG), which returns
+;         each byte inverted and keeps itself busy while the Z80 waits
+; Each shows OK or ERR count W=expected R=read. Then two counters for the
+; whole run, both of which should stay at 0000:
+;   BAD   writes that did not land as written - a clear of PICO_TO_Z80_FLAG
+;         or a data byte for the PICO, read back
+;   GHOST flag reads that the next read contradicted
+; The handshake routines here time out instead of hanging. On a timeout the
+; echo count and the mailbox bytes FFFA-FFFD are shown and the test stops.
+; ============================================================================
+FDDIAG:
+        LD   (DG_SP), SP
+        LD   HL, DG_BAD
+        LD   B, DG_VARS
+FDD_CLR:
+        LD   (HL), 0
+        INC  HL
+        DJNZ FDD_CLR
+
+        LD   HL, Z80_TO_PICO_DATA
+        CALL DG_RAM
+        LD   HL, PICO_TO_Z80_DATA
+        CALL DG_RAM
+        INC  HL                 ; PICO_TO_Z80_FLAG
+        CALL DG_RAM
+
+        LD   DE, MSG_DG_ECHO
+        CALL MON_MESSAGE
+        CALL DG_CLRERR
+        LD   A, SD_DIAG
+        CALL DG_SND
+        CALL DG_RCV             ; 00 = the PICO is running the echo
+        OR   A
+        JR   Z, FDD_GO
+        LD   E, 0
+        CALL DG_FAIL            ; Old PICO firmware answers F4
+        JR   FDD_RES
+FDD_GO:
+        LD   B, A               ; Sends 00, FF, FE ... 01
+FDD_ECHO:
+        LD   A, B
+        LD   (DG_IDX), A
+        CALL DG_SND
+        CALL DG_RCV
+        LD   C, A
+        LD   A, B
+        CPL
+        LD   E, A
+        LD   A, C
+        CP   E
+        CALL NZ, DG_FAIL
+        DJNZ FDD_ECHO
+FDD_RES:
+        CALL DG_RESULT
+
+DG_END:
+        CALL DG_STATS
+        JP   MONITOR_80K
+
+; Timeout from any DG_ routine: show where the mailbox was left and stop
+DG_TIMEOUT:
+        LD   SP, (DG_SP)
+        LD   DE, MSG_DG_TO
+        CALL MON_MESSAGE
+        LD   A, (DG_IDX)
+        CALL PRTBYT
+        CALL LETLN
+        CALL DG_MBOX
+        JR   DG_END
+
+; ----------------------------------------------------------------------------
+; DG_RAM - The RAM test on the byte at HL. 4 passes of 256 values, each XORed
+; with 00, 55, AA, FF. Leaves PICO_TO_Z80_FLAG at 0. Preserves HL.
+; ----------------------------------------------------------------------------
+DG_RAM:
+        LD   DE, MSG_DG1
+        CALL MON_MESSAGE
+        CALL PRTWRD
+        PUSH HL
+        CALL DG_CLRERR
+        POP  HL
+        LD   D, 0               ; XOR mask
+DGR_PASS:
+        LD   B, 0
+DGR_LP:
+        LD   A, B
+        XOR  D
+        LD   E, A
+        LD   (HL), A
+        LD   A, (HL)
+        CP   E
+        CALL NZ, DG_FAIL
+        DJNZ DGR_LP
+        LD   A, D
+        ADD  A, 55H             ; 00 -> 55 -> AA -> FF -> 54
+        LD   D, A
+        CP   54H
+        JR   NZ, DGR_PASS
+        CALL DG_CLR
+        PUSH HL
+        CALL DG_RESULT
+        POP  HL
+        RET
+
+; ----------------------------------------------------------------------------
+; DG_SND - Send A to the PICO. Preserves BC, DE, HL.
+; ----------------------------------------------------------------------------
+DG_SND:
+        PUSH BC
+        PUSH DE
+        LD   C, A
+        LD   DE, 0              ; ~2s at 2MHz
+DGS_W:
+        LD   A, (Z80_TO_PICO_FLAG)
+        OR   A
+        JR   Z, DGS_DATA
+        DEC  DE
+        LD   A, D
+        OR   E
+        JR   NZ, DGS_W
+        JP   DG_TIMEOUT
+DGS_DATA:
+        LD   B, 0               ; Retry limit
+DGS_D1:
+        LD   A, C
+        LD   (Z80_TO_PICO_DATA), A
+        LD   A, (Z80_TO_PICO_DATA)
+        CP   C
+        JR   Z, DGS_FLAG
+        PUSH HL
+        LD   HL, DG_BAD
+        CALL DG_INC
+        POP  HL
+        DJNZ DGS_D1
+        JP   DG_TIMEOUT
+DGS_FLAG:
+        LD   A, 1
+        LD   (Z80_TO_PICO_FLAG), A
+        POP  DE
+        POP  BC
+        RET
+
+; ----------------------------------------------------------------------------
+; DG_RCV - Receive a byte from the PICO into A. Preserves BC, DE, HL.
+; PICO_READY is only taken once a second read agrees, as in RCVBYTE. A
+; contradicted one, or any other non-zero value (DG_CLR verifies every
+; clear, so the flag never really holds one), is counted as a ghost.
+; ----------------------------------------------------------------------------
+DG_RCV:
+        PUSH DE
+        PUSH HL
+        LD   DE, 0              ; ~2s at 2MHz
+DGRC_W:
+        LD   A, (PICO_TO_Z80_FLAG)
+        CP   PICO_READY
+        JR   Z, DGRC_RDY
+        OR   A
+        JR   NZ, DGRC_GH        ; Neither 0 nor ready: a bad read
+DGRC_T:
+        DEC  DE
+        LD   A, D
+        OR   E
+        JR   NZ, DGRC_W
+        JP   DG_TIMEOUT
+DGRC_RDY:
+        LD   A, (PICO_TO_Z80_FLAG)
+        CP   PICO_READY
+        JR   Z, DGRC_GOT
+DGRC_GH:
+        LD   HL, DG_GHOST
+        CALL DG_INC
+        JR   DGRC_T
+DGRC_GOT:
+        LD   A, (PICO_TO_Z80_DATA)
+        LD   E, A
+        CALL DG_CLR
+        LD   A, E
+        POP  HL
+        POP  DE
+        RET
+
+; ----------------------------------------------------------------------------
+; DG_CLR - Clear PICO_TO_Z80_FLAG until it reads back 0. Everything in
+; *FDD is lockstep - the PICO cannot send again until the Z80 has - so any
+; other read back, PICO_READY included, means the clear did not land: it is
+; counted as BAD and written again. A non-zero read back is read a second
+; time and the second one decides; if the two differ, that is counted as a
+; ghost. Preserves BC, DE, HL.
+; ----------------------------------------------------------------------------
+DG_CLR:
+        PUSH BC
+        PUSH HL
+        LD   B, 0               ; Retry limit
+DGC_LP:
+        XOR  A
+        LD   (PICO_TO_Z80_FLAG), A
+        LD   A, (PICO_TO_Z80_FLAG)
+        OR   A
+        JR   Z, DGC_OK
+        LD   C, A
+        LD   A, (PICO_TO_Z80_FLAG)
+        CP   C
+        JR   Z, DGC_SAME
+        LD   HL, DG_GHOST
+        CALL DG_INC
+DGC_SAME:
+        OR   A
+        JR   Z, DGC_OK
+        LD   HL, DG_BAD
+        CALL DG_INC
+        DJNZ DGC_LP
+        JP   DG_TIMEOUT
+DGC_OK:
+        POP  HL
+        POP  BC
+        RET
+
+; ----------------------------------------------------------------------------
+; DG_FAIL - Count a mismatch: A = read, E = expected. The first one of a
+; step is kept for DG_RESULT. Preserves everything but F.
+; ----------------------------------------------------------------------------
+DG_FAIL:
+        PUSH HL
+        PUSH AF
+        LD   HL, (DG_ERRS)
+        LD   A, H
+        OR   L
+        JR   NZ, DGF_CNT
+        POP  AF
+        PUSH AF
+        LD   (DG_GOT), A
+        LD   A, E
+        LD   (DG_EXP), A
+DGF_CNT:
+        LD   HL, DG_ERRS
+        CALL DG_INC
+        POP  AF
+        POP  HL
+        RET
+
+; Increment the 16-bit counter at HL. Preserves A.
+DG_INC:
+        INC  (HL)
+        RET  NZ
+        INC  HL
+        INC  (HL)
+        DEC  HL
+        RET
+
+DG_CLRERR:
+        LD   HL, 0
+        LD   (DG_ERRS), HL
+        RET
+
+; Finish a step's line with OK, or ERR count W=expected R=read
+DG_RESULT:
+        LD   HL, (DG_ERRS)
+        LD   A, H
+        OR   L
+        LD   DE, MSG_DG_OK
+        JR   Z, DG_MSGLN
+        LD   DE, MSG_DG_ERR
+        CALL MON_MESSAGE
+        CALL PRTWRD
+        LD   DE, MSG_DG_W
+        CALL MON_MESSAGE
+        LD   A, (DG_EXP)
+        CALL PRTBYT
+        LD   DE, MSG_DG_R
+        CALL MON_MESSAGE
+        LD   A, (DG_GOT)
+        CALL PRTBYT
+        JP   LETLN
+DG_MSGLN:
+        CALL MON_MESSAGE
+        JP   LETLN
+
+; Show the four mailbox bytes FFFA-FFFD
+DG_MBOX:
+        LD   DE, MSG_DG_MB
+        CALL MON_MESSAGE
+        LD   HL, Z80_TO_PICO_DATA
+        LD   B, 4
+DGM_LP:
+        CALL PRNTS
+        LD   A, (HL)
+        CALL PRTBYT
+        INC  HL
+        DJNZ DGM_LP
+        JP   LETLN
+
+; The counters gathered over the whole run
+DG_STATS:
+        LD   DE, MSG_DG_BAD
+        CALL MON_MESSAGE
+        LD   HL, (DG_BAD)
+        CALL PRTWRD
+        LD   DE, MSG_DG_GH
+        CALL MON_MESSAGE
+        LD   HL, (DG_GHOST)
+        CALL PRTWRD
+        JP   LETLN
+    ENDIF ; FDD_DIAG
+
 ; ============================================================================
 ; SD COMMUNICATION ROUTINES
 ; ============================================================================
@@ -1957,7 +2291,9 @@ COMMS_INIT:
 ; ============================================================================
 ; The read back may legitimately show PICO_READY: the PICO writes its next
 ; byte the moment it sees the flag drop. That is left alone. Anything else
-; is a mis-captured write, so it is written again.
+; is a mis-captured write, so it is written again - but only once a second
+; read agrees. A single read can be a ghost (see RCVBYTE), and rewriting on
+; one could wipe out a byte the PICO has just sent.
 ; ============================================================================
 CLEAR_PICO_FLAG:
         XOR  A
@@ -1967,7 +2303,12 @@ CLEAR_PICO_FLAG:
         RET  Z                  ; Landed
         CP   PICO_READY
         RET  Z                  ; PICO already has the next byte in
-        JR   CLEAR_PICO_FLAG
+        LD   A, (PICO_TO_Z80_FLAG)
+        OR   A
+        RET  Z                  ; The odd value was a ghost
+        CP   PICO_READY
+        RET  Z
+        JR   CLEAR_PICO_FLAG    ; Mis-captured - write it again
 
 ; ============================================================================
 ; SNDBYTE - Send byte A to PICO via MAILBOX with handshake
@@ -1988,9 +2329,9 @@ SNDBYTE_WAIT:
 SNDBYTE_DATA:
         LD   A, C
         LD   (Z80_TO_PICO_DATA), A
-        LD   A, (Z80_TO_PICO_DATA)
-        CP   C
-        JR   NZ, SNDBYTE_DATA   ; Mis-captured - write it again
+        ; LD   A, (Z80_TO_PICO_DATA)
+        ; CP   C
+        ; JR   NZ, SNDBYTE_DATA   ; Mis-captured - write it again
         LD   A, 1
         LD   (Z80_TO_PICO_FLAG), A
         POP  BC
@@ -1999,22 +2340,22 @@ SNDBYTE_DATA:
 ; ============================================================================
 ; RCVBYTE - Receive a byte from PICO via MAILBOX into A
 ; ============================================================================
-; Waits for the flag to read exactly PICO_READY. A flag that is neither 0
-; nor PICO_READY is an earlier clear of ours that was captured with the
-; wrong data, so it is cleared again here; the PICO is still waiting for
-; that 0 before it will send anything.
+; Waits for the flag to read exactly PICO_READY, twice in a row. With the
+; bus noisy (one ground wire in the ribbon, and the PICO busy - see *FDD in
+; CHANGES.md) a single read of an empty mailbox has come back as PICO_READY,
+; and acting on it took a byte that was never sent. A ghost does not repeat
+; on the next read. CLEAR_PICO_FLAG verifies its clears, so the flag never
+; holds a stale odd value that would need repairing here.
 ; ============================================================================
 RCVBYTE:
         PUSH BC
 RCVBYTE_WAIT:
         LD   A, (PICO_TO_Z80_FLAG)
         CP   PICO_READY
-        JR   Z, RCVBYTE_GOT     ; Data has arrived
-        OR   A
-        JR   Z, RCVBYTE_WAIT    ; Nothing yet
-        CALL CLEAR_PICO_FLAG    ; Our clear went wrong - repair it
-        JR   RCVBYTE_WAIT
-RCVBYTE_GOT:
+        JR   NZ, RCVBYTE_WAIT   ; Nothing yet
+        LD   A, (PICO_TO_Z80_FLAG)
+        CP   PICO_READY
+        JR   NZ, RCVBYTE_WAIT   ; Ghost - not really there
         LD   A, (PICO_TO_Z80_DATA)
         LD   C, A
         CALL CLEAR_PICO_FLAG    ; Hand the mailbox back, verified
@@ -2209,6 +2550,29 @@ MSG_F3:
         DB 'FILE READ ERROR', 0DH
 MSG99:
         DB ' ERROR', 0DH
+
+    IFDEF FDD_DIAG
+MSG_DG1:
+        DB 'RAM ', 0DH
+MSG_DG_ECHO:
+        DB 'ECHO', 0DH
+MSG_DG_OK:
+        DB ' OK', 0DH
+MSG_DG_ERR:
+        DB ' ERR ', 0DH
+MSG_DG_W:
+        DB ' W=', 0DH
+MSG_DG_R:
+        DB ' R=', 0DH
+MSG_DG_TO:
+        DB ' TIMEOUT ', 0DH
+MSG_DG_MB:
+        DB 'FFFA:', 0DH
+MSG_DG_BAD:
+        DB 'BAD ', 0DH
+MSG_DG_GH:
+        DB ' GHOST ', 0DH
+    ENDIF
 
 DEFNAME:
         DB '0000', 0DH
