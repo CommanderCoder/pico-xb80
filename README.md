@@ -162,7 +162,7 @@ Because the monitor ROM cannot be modified in software, a replacement ROM or a p
 The helper scripts make this easier:
 
 * `mz_tape_info.py` identifies files that use tape-file logic
-* `filehandle_path.py` patches those files to call the SD-handler routines instead
+* `filehandle_patch.py` patches those files to call the SD-handler routines instead
 
 ## Power
 
