@@ -54,15 +54,20 @@ The project is built and developed with:
 
 The repository includes support for:
 
-* [sjasmplus](https://github.com/z00m128/sjasmplus) for assembling Z80 code into machine-code binaries
+* [sjasmplus](https://github.com/z00m128/sjasmplus) for assembling Z80 code into machine-code binaries. The build expects it at `sharp-mz80k/tools/sjasmplus`
 * `bin2header.py` to convert binary output into a C header suitable for inclusion in the Pico firmware
 
 ## Utility tools
 
 The project includes a small set of helper scripts for working with Sharp MZ80K file images:
 
-* `filehandle_path.py` — scans a Sharp MZ80K binary for tape-handler calls and rewrites them to use the SD-backed handlers
+* `filehandle_patch.py` — scans a Sharp MZ80K binary for tape-handler calls and rewrites them to use the SD-backed handlers: `filehandle_patch.py IN.mzf [OUT.mzf]`, patching `IN.mzf` in place when no output file is given
 * `mz_tape_info.py` — inspects file images and reports the file type plus whether they have already been patched
+* `bin2mzf.py` — wraps a raw machine-code binary in an MZF header: `bin2mzf.py NAME EXECADDR_HEX < in.bin > out.mzf`
+* `dedupe_ibf_names.py` — gives files that share an IBF name a name of their own, built from their SD filename (`OTHELLO-KNIGHTS-80K-01.mzf` becomes `OTHELLO-K-01`). It only shows the changes unless run with `--apply`
+* `rename_ibf.py` — shows or changes the IBF name of one file: `rename_ibf.py FILE [NEWNAME]`. It refuses a name another file in the folder already has unless run with `--force`
+
+All of the tools, `sjasmplus` included, live in `sharp-mz80k/tools`.
 
 # Build and upload
 

@@ -4,7 +4,7 @@ build
 **.bin
 .DS_Store
 .cache/*
-tools/sjasmplus
+sharp-mz80k/tools/sjasmplus
 sharp-mz80k/FD_rom.h
 minicom.cap
 HARDWARE/*/*backups

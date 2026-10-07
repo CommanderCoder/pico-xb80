@@ -33,20 +33,6 @@ project(pico-xb80 C CXX ASM)
 # FatFs (ChaN) as bundled with the Pico SDK via TinyUSB
 set(FATFS_DIR ${PICO_SDK_PATH}/lib/tinyusb/lib/fatfs/source)
 
-# Build the helper utility used to convert raw binary data into MZF format.
-# This must use the host compiler instead of the Pico ARM toolchain so it
-# produces a native local executable rather than a Pico ELF.
-find_program(HOST_C_COMPILER NAMES cc gcc clang REQUIRED)
-set(BIN2MZF_BINARY "${CMAKE_CURRENT_LIST_DIR}/tools/bin2mzf")
-add_custom_command(
-    OUTPUT "${BIN2MZF_BINARY}"
-    COMMAND "${HOST_C_COMPILER}" "${CMAKE_CURRENT_LIST_DIR}/sharp-mz80k/tools/bin2mzf.c" -O2 -o "${BIN2MZF_BINARY}"
-    DEPENDS "${CMAKE_CURRENT_LIST_DIR}/sharp-mz80k/tools/bin2mzf.c"
-    COMMENT "Building native bin2mzf converter"
-    VERBATIM
-)
-add_custom_target(bin2mzf ALL DEPENDS "${BIN2MZF_BINARY}")
-
 # Initialise the Raspberry Pi Pico SDK
 pico_sdk_init()
 
@@ -94,8 +80,8 @@ add_custom_command(
     WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/sharp-mz80k"
 
 # 2. Quote paths to tools and outputs so spaces in the project path are safe
-    COMMAND "${CMAKE_CURRENT_LIST_DIR}/tools/sjasmplus" ${ROM_ASM_DEFINES} FD_rom.s --lst --raw=${ROM_BIN_OUTPUT}
-    COMMAND python3 "${CMAKE_CURRENT_LIST_DIR}/tools/bin2header.py" "${ROM_BIN_OUTPUT}" "${ROM_HEADER_OUTPUT}"
+    COMMAND "${CMAKE_CURRENT_LIST_DIR}/sharp-mz80k/tools/sjasmplus" ${ROM_ASM_DEFINES} FD_rom.s --lst --raw=${ROM_BIN_OUTPUT}
+    COMMAND python3 "${CMAKE_CURRENT_LIST_DIR}/sharp-mz80k/tools/bin2header.py" "${ROM_BIN_OUTPUT}" "${ROM_HEADER_OUTPUT}"
     
 # 3. Quote the list variable so CMake expands it correctly
     DEPENDS ${ROM_ASM_SOURCE}
