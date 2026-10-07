@@ -8,19 +8,53 @@
 #include <cstdio>
 #include <cstring>
 
+#include <algorithm>
+
+#include "hardware/clocks.h"
+#include "hardware/dma.h"
 #include "hardware/gpio.h"
 #include "pico/time.h"
 #include "crc16.h"
+#include "sd_native.pio.h"
 
 // #define _DEBUG_PRINT(...) std::printf(__VA_ARGS__)
 #define _DEBUG_PRINT(...) {}
 #define _ERROR_PRINT(...) std::printf(__VA_ARGS__)
 
+struct ParsedResponse48 {
+    uint8_t command_index = 0;
+    uint32_t payload = 0;
+    bool valid = false;
+};
 
 namespace {
 constexpr uint32_t kSectorSize = 512;
-constexpr uint32_t kClockHalfPeriodUsInit = 20;
-constexpr uint32_t kClockHalfPeriodUsData = 1;
+
+// Native-mode SD clock. Identification is only guaranteed at 100-400kHz;
+// once the card is selected it runs up to 25MHz (default speed). Data starts
+// at 12.5MHz - the same rate the SPI path drives these lines at - and backs off
+// towards kNativeClockHzMin if blocks start failing their CRC.
+constexpr uint32_t kNativeClockHzInit = 400'000;
+constexpr uint32_t kNativeClockHzData = 12'500'000;
+constexpr uint32_t kNativeClockHzMin = 1'000'000;
+
+// Native-mode timeouts. The card answers a command within 64 clocks (Ncr),
+// starts a read block within 100ms and finishes programming a write within
+// 250ms (SDHC/SDXC limits); these leave some headroom.
+constexpr uint32_t kResponseTimeoutUs = 10'000;
+constexpr uint32_t kReadStartTimeoutUs = 250'000;
+constexpr uint32_t kReadyTimeoutUs = 500'000;
+constexpr uint32_t kCrcStatusTimeoutUs = 10'000;
+constexpr uint32_t kWriteBusyTimeoutUs = 1'000'000;
+
+// A read block is the 4096 data bits, CRC16 and end bit after the start bit;
+// 4113 bits arrive as 128 full words plus a 17-bit tail.
+constexpr uint32_t kBlockWords = kSectorSize / 4;
+constexpr uint32_t kReadBlockBits = kSectorSize * 8 + 16 + 1;
+constexpr uint32_t kReadBlockWords = kReadBlockBits / 32 + 1;
+
+// DMA source/target for one block; FatFs buffers carry no alignment promise.
+uint32_t g_block_words[kReadBlockWords];
 
 // SPI mode clocks: identification is only guaranteed to work at 100-400kHz,
 // data transfers then run as fast as the wiring stands (the card's own SPI
@@ -41,54 +75,6 @@ constexpr uint8_t kCmd55 = 55;
 constexpr uint8_t kCmd58 = 58;  // READ_OCR, SPI mode only
 constexpr uint8_t kAcmd41 = 41;
 
-struct ParsedResponse48 {
-    uint8_t command_index = 0;
-    uint32_t payload = 0;
-    bool valid = false;
-};
-
-inline void cmd_release(uint cmd_gpio) {
-    gpio_set_dir(cmd_gpio, GPIO_IN);
-    gpio_pull_up(cmd_gpio);
-}
-
-inline void cmd_drive_low(uint cmd_gpio) {
-    gpio_set_dir(cmd_gpio, GPIO_OUT);
-    gpio_put(cmd_gpio, 0);
-}
-
-inline void cmd_drive_high(uint cmd_gpio) {
-    gpio_set_dir(cmd_gpio, GPIO_OUT);
-    gpio_put(cmd_gpio, 1);
-}
-
-inline void clock_high(uint clk_gpio, uint32_t half_period_us) {
-    gpio_put(clk_gpio, 1);
-    sleep_us(half_period_us);
-}
-
-inline void clock_low(uint clk_gpio, uint32_t half_period_us) {
-    gpio_put(clk_gpio, 0);
-    sleep_us(half_period_us);
-}
-
-void clock_write_bit(uint clk_gpio, uint cmd_gpio, bool bit, uint32_t half_period_us) {
-    if (bit) {
-        cmd_release(cmd_gpio);
-    } else {
-        cmd_drive_low(cmd_gpio);
-    }
-    clock_high(clk_gpio, half_period_us);
-    clock_low(clk_gpio, half_period_us);
-}
-
-bool clock_read_bit(uint clk_gpio, uint gpio, uint32_t half_period_us) {
-    clock_high(clk_gpio, half_period_us);
-    const bool bit = gpio_get(gpio) != 0;
-    clock_low(clk_gpio, half_period_us);
-    return bit;
-}
-
 uint8_t crc7_sd(const uint8_t* data, size_t len) {
     uint8_t crc = 0;
     for (size_t i = 0; i < len; ++i) {
@@ -102,282 +88,6 @@ uint8_t crc7_sd(const uint8_t* data, size_t len) {
         }
     }
     return static_cast<uint8_t>(crc & 0x7F);
-}
-
-void send_clocks_with_idle_cmd(uint clk_gpio, uint cmd_gpio, uint32_t cycles, uint32_t half_period_us) {
-    cmd_release(cmd_gpio);
-    for (uint32_t i = 0; i < cycles; ++i) {
-        clock_high(clk_gpio, half_period_us);
-        clock_low(clk_gpio, half_period_us);
-    }
-}
-
-void send_command_frame(uint clk_gpio, uint cmd_gpio, uint8_t command, uint32_t argument, uint32_t half_period_us) {
-    // SD spec Ncc: minimum 8 clocks between end of previous response and start of next command.
-    cmd_release(cmd_gpio);
-    for (int i = 0; i < 8; ++i) {
-        clock_high(clk_gpio, half_period_us);
-        clock_low(clk_gpio, half_period_us);
-    }
-
-    uint8_t frame[6] = {
-        static_cast<uint8_t>(0x40u | (command & 0x3Fu)),
-        static_cast<uint8_t>((argument >> 24) & 0xFFu),
-        static_cast<uint8_t>((argument >> 16) & 0xFFu),
-        static_cast<uint8_t>((argument >> 8) & 0xFFu),
-        static_cast<uint8_t>(argument & 0xFFu),
-        0,
-    };
-    frame[5] = static_cast<uint8_t>((crc7_sd(frame, 5) << 1) | 0x01u);
-
-    for (uint8_t byte : frame) {
-        for (int bit = 7; bit >= 0; --bit) {
-            clock_write_bit(clk_gpio, cmd_gpio, ((byte >> bit) & 0x01u) != 0, half_period_us);
-        }
-    }
-    cmd_release(cmd_gpio);
-}
-
-bool read_response_48(uint clk_gpio, uint cmd_gpio, uint32_t half_period_us, ParsedResponse48* out) {
-    constexpr uint32_t kStartTimeoutBits = 20000;
-
-    bool found_start = false;
-    for (uint32_t i = 0; i < kStartTimeoutBits; ++i) {
-        if (!clock_read_bit(clk_gpio, cmd_gpio, half_period_us)) {
-            found_start = true;
-            break;
-        }
-    }
-    _DEBUG_PRINT("SD: read_response_48 found_start=%d\n", found_start);
-    if (!found_start) {
-        return false;
-    }
-
-    const bool transmission_bit = clock_read_bit(clk_gpio, cmd_gpio, half_period_us);
-    _DEBUG_PRINT("SD: read_response_48 transmission_bit=%d\n", transmission_bit);
-    if (transmission_bit) {
-        return false;
-    }
-
-    uint8_t cmd_index = 0;
-    for (int i = 0; i < 6; ++i) {
-        cmd_index = static_cast<uint8_t>((cmd_index << 1) | (clock_read_bit(clk_gpio, cmd_gpio, half_period_us) ? 1u : 0u));
-    }
-
-    uint32_t payload = 0;
-    for (int i = 0; i < 32; ++i) {
-        payload = static_cast<uint32_t>((payload << 1) | (clock_read_bit(clk_gpio, cmd_gpio, half_period_us) ? 1u : 0u));
-    }
-
-// https://users.ece.utexas.edu/~valvano/EE345M/SD_Physical_Layer_Spec.pdf
-
-    // payload of 0x00000900 means bits 12:9 [CURRENT_STATE] and 8 [READY_FOR_DATA] are set,  
-    // Current State of 0b0100 = Transfer state, and Ready for Data = 1 means the card is ready to accept the next command or data block,
-
-    uint8_t crc = 0; // CRC7
-    for (int i = 0; i < 7; ++i) {
-        crc = static_cast<uint8_t>((crc << 1) | (clock_read_bit(clk_gpio, cmd_gpio, half_period_us) ? 1u : 0u));
-    }
-
-    // end bit
-    const bool end_bit = clock_read_bit(clk_gpio, cmd_gpio, half_period_us);
-    _DEBUG_PRINT("SD: read_response_48 cmd_index=%d, payload=0x%08X, end_bit=%d\n", cmd_index, payload, end_bit);
-    if (!end_bit) {
-        return false;
-    }
-
-    // get some more bits to ensure the card has finished transmitting and released the CMD line (required before next command).
-    for (int i = 0; i < 16; ++i) {
-        (void)clock_read_bit(clk_gpio, cmd_gpio, half_period_us);
-    }
-
-    out->command_index = cmd_index;
-    out->payload = payload;
-    out->valid = true;
-    return true;
-}
-
-bool read_data_block_1bit(uint clk_gpio, uint cmd_gpio, uint dat0_gpio, uint32_t half_period_us, uint8_t* buffer, size_t size) {
-    constexpr uint32_t kDataStartTimeoutBits = 200000;
-    cmd_release(cmd_gpio);
-
-    bool found_start = false;
-    for (uint32_t i = 0; i < kDataStartTimeoutBits; ++i) {
-        if (!clock_read_bit(clk_gpio, dat0_gpio, half_period_us)) {
-            found_start = true;
-            break;
-        }
-    }
-    if (!found_start) {
-        return false;
-    }
-
-    for (size_t i = 0; i < size; ++i) {
-        uint8_t value = 0;
-        for (int bit = 0; bit < 8; ++bit) {
-            value = static_cast<uint8_t>((value << 1) | (clock_read_bit(clk_gpio, dat0_gpio, half_period_us) ? 1u : 0u));
-        }
-        buffer[i] = value;
-        }
-
-        // discard CRC
-    for (int i = 0; i < 16; ++i) {
-        (void)clock_read_bit(clk_gpio, dat0_gpio, half_period_us);
-    }
-
-    const bool end_bit = clock_read_bit(clk_gpio, dat0_gpio, half_period_us);
-  
-    // Data-to-Command Turnaround 
-    // Minimum wait: You must provide at least 8 clock cycles (1 byte worth of clocks) after the End Bit before initiating the next command
-
-    // Clock out 16 extra cycles so the card fully processes the command.
-    for (int i = 0; i < 16; ++i) {
-        clock_high(clk_gpio, kClockHalfPeriodUsInit);
-        clock_low(clk_gpio, kClockHalfPeriodUsInit);
-    }
-    
-    // need this 10ms - no idea why.
-    sleep_ms(10);
-
-    return end_bit;
-}
-
-
-// Returns true if the card accepted the data block.
-bool write_data_block_1bit(uint clk_gpio,
-                           uint cmd_gpio,
-                           uint dat0_gpio,
-                           uint32_t half_period_us,
-                           const uint8_t* buffer,
-                           size_t size) {
-    if (!buffer || size == 0) {
-        return false;
-    }
-
-  
-    // // Optional: debug dump
-    // _DEBUG_PRINT("SD: write_data_block_1bit writing %u bytes:\n", (unsigned)size);
-    // for (size_t i = 0; i < size; ++i) {
-    //     _DEBUG_PRINT("0x%02X ", buffer[i]);
-    //     if ((i + 1) % 16 == 0) {
-    //         _DEBUG_PRINT("  ");
-    //         for (size_t j = i + 1 - 16; j <= i; ++j) {
-    //             uint8_t b = buffer[j];
-    //             _DEBUG_PRINT("%c", (b >= 32 && b <= 126) ? b : '.');
-    //         }
-    //         _DEBUG_PRINT("\n");
-    //     }
-    // }
-    // _DEBUG_PRINT("\n");
-
-    // fill a buffer with 0xff and calculate the CRC
-    uint8_t crc_buffer[kSectorSize];
-    std::memset(crc_buffer, 0xFF, sizeof(crc_buffer));
-    uint16_t crcFF = calculate_sd_crc16_fast(crc_buffer, sizeof(crc_buffer));
-    _DEBUG_PRINT("SD: 0xff buffer calculated CRC=0x%04X\n", crcFF);
-
-
-
-      // Release CMD so the card can drive responses.
-    cmd_release(cmd_gpio); 
-    // // 3) Provide at least 8 clocks before the card responds
-    // for (int i = 0; i < 8; ++i) {
-    //     clock_high(clk_gpio, half_period_us);
-    //     clock_low(clk_gpio, half_period_us);
-    // }
-
-    // 1) Start token (0xFE) on DAT0
-    const uint8_t start_token = 0xFE;
-    for (int bit = 7; bit >= 0; --bit) {
-        bool v = ((start_token >> bit) & 0x01u) != 0;
-        clock_write_bit(clk_gpio, dat0_gpio, v, half_period_us);
-    }
-
-    // 2) Data + CRC16-CCITT
-    uint16_t crc = 0x0000;
-    for (size_t i = 0; i < size; ++i) {
-        uint8_t value = buffer[i];
-
-        // Update CRC
-		crc = crc16_table[((crc>>8) ^ value) & 0xff] ^ (crc << 8);
-
-        // Send byte MSB first
-        for (int bit = 7; bit >= 0; --bit) {
-            bool v = ((value >> bit) & 0x01u) != 0;
-            clock_write_bit(clk_gpio, dat0_gpio, v, half_period_us);
-        }
-    }
-
-    // Send CRC (MSB first)
-    for (int bit = 15; bit >= 0; --bit) {
-        bool v = ((crc >> bit) & 0x01u) != 0;
-        clock_write_bit(clk_gpio, dat0_gpio, v, half_period_us);
-        }
-
-    // Release DAT0 so the card can drive the data-response token.
-    cmd_release(dat0_gpio);
-
-    // // Provide a few extra clocks for the card to process the received block
-    // // and start driving the response token, then give a short delay.
-    // for (int i = 0; i < 8; ++i) {
-    //     clock_high(clk_gpio, half_period_us);
-    //     clock_low(clk_gpio, half_period_us);
-    // }
-    // sleep_ms(1);
-
-    // 4) Read the 8-bit data response token from DAT0 (status is its 3-bit sss field):
-    // read the data response token from the card
-    // The card will respond with a 3-bit token indicating the result of the write operation:
-    // 0b010: Data accepted
-    // 0b101: Data rejected due to a CRC error
-    // 0b110: Data rejected due to a write error (e.g., trying to write to a write-protected card)
-    // getting byte 0xE5: 0b11100101 which is 0bxxx0sssx 
-    // so response is 0b010 = accepted
-    uint8_t response_token = 0;
-    for (int bit = 0; bit < 8; ++bit) {
-        bool bit_val = clock_read_bit(clk_gpio, dat0_gpio, half_period_us);
-        response_token = static_cast<uint16_t>((response_token << 1) | (bit_val ? 1u : 0u));
-    }
-    // Print the raw response token to aid debugging (visible on serial).
-    _DEBUG_PRINT("SD: write_data_block_1bit response_token_raw=0x%02X\n", response_token);
-
-    uint8_t status = (response_token >> 1) & 0b111; // sss field
-
-    // 5) Card busy: DAT0 held low while programming
-    constexpr uint32_t kBusyTimeoutBits = 1'000'000; // tune as needed
-    uint32_t busy_count = 0;
-
-    // Wait for DAT0 to go low (busy start)
-    while (clock_read_bit(clk_gpio, dat0_gpio, half_period_us)) {
-        if (++busy_count > kBusyTimeoutBits) {
-            _ERROR_PRINT("SD: write_data_block_1bit timeout waiting for busy start\n");
-            return false;
-        }
-    }
-
-    _ERROR_PRINT("SDCARD: busy count %d\n",busy_count);
-
-    // Wait for DAT0 to go high again (busy end)
-    busy_count = 0;
-    while (!clock_read_bit(clk_gpio, dat0_gpio, half_period_us)) {
-        if (++busy_count > kBusyTimeoutBits) {
-            _ERROR_PRINT("SD: write_data_block_1bit timeout waiting for busy end\n");
-            return false;
-        }
-    }
-
-    if (status != 0b010) { // 010 = data accepted
-        _ERROR_PRINT("SD: write_data_block_1bit write failed, status=0b%03u\n", status);
-        return false;
-    }
-
-    _DEBUG_PRINT("SD: write_data_block_1bit response_token=0x%02X status=0b%03u, CRC=0x%04X\n",
-                 response_token, status, crc);
-
-    cmd_release(cmd_gpio);
-
-    // At this point the card is ready for the next command.
-    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -607,8 +317,22 @@ SdCard::SdCard(uint cmd_gpio, uint clk_gpio, uint dat0_gpio, uint cs_gpio, bool 
       probe_spi_(probe_spi),
       mode_(SdBusMode::Native1Bit),
       spi_(nullptr),
+      pio_(nullptr),
+      sm_(0),
+      pio_offset_(0),
+      dma_chan_(-1),
+      native_clock_hz_(kNativeClockHzInit),
       rca_(0),
       high_capacity_(false) {}
+
+// A card that failed to come up is deleted and retried with the other
+// revision's wiring, so the PIO and DMA it claimed have to go back.
+SdCard::~SdCard() {
+    pio_release();
+    if (spi_ != nullptr) {
+        release_spi();
+    }
+}
 
 // Revision A has no CS connection (R24 unpopulated), so there is nothing for
 // the SPI probe to find and it is skipped outright. A Revision A board with
@@ -823,47 +547,317 @@ bool SdCard::write_sector_spi(uint32_t lba, const uint8_t* buffer, size_t size) 
     return ok;
 }
 
-bool SdCard::wait_ready(uint32_t timeout_us) {
+// ---------------------------------------------------------------------------
+// Native 1-bit mode, clocked by PIO (see sd_native.pio)
+//
+// The CPU sequences commands, responses and data blocks as a series of PIO
+// routines - clocks, send, receive, wait_low, wait_high - and the PIO does all of
+// the per-bit clocking. Data blocks go through DMA, so a sector moves at the
+// SD clock rather than at whatever rate sleep_us() and GPIO calls allow.
+// ---------------------------------------------------------------------------
+
+bool SdCard::pio_setup() {
+    pio_release();
+
+    const uint lo = std::min(clk_gpio_, std::min(cmd_gpio_, dat0_gpio_));
+    const uint hi = std::max(clk_gpio_, std::max(cmd_gpio_, dat0_gpio_));
+
+    // pio0/pio1 carry the Z80 bus with their GPIO window based at 16, which
+    // cannot reach CLK/CMD on GPIO10/11, so this normally lands on pio2.
+    PIO pio = nullptr;
+    uint sm = 0;
+    uint offset = 0;
+    if (!pio_claim_free_sm_and_add_program_for_gpio_range(&sd_native_program, &pio, &sm, &offset,
+                                                           lo, hi - lo + 1, true)) {
+        _ERROR_PRINT("SD: no free PIO state machine for the native bus\n");
+        return false;
+    }
+    pio_ = pio;
+    sm_ = sm;
+    pio_offset_ = offset;
+    dma_chan_ = dma_claim_unused_channel(true);
+
+    pio_sm_config c = sd_native_program_get_default_config(offset);
+    sm_config_set_sideset_pins(&c, clk_gpio_);
+    sm_config_set_out_shift(&c, false, true, 32);
+    sm_config_set_in_shift(&c, false, true, 32);
+    pio_sm_init(pio_, sm_, offset, &c);
+
+    // CLK low and driven; CMD and DAT0 released to their pull-ups, with
+    // their output latches high for when send takes them over.
+    const uint64_t clk_mask = 1ull << clk_gpio_;
+    const uint64_t line_mask = (1ull << cmd_gpio_) | (1ull << dat0_gpio_);
+    pio_sm_set_pins_with_mask64(pio_, sm_, line_mask, clk_mask | line_mask);
+    pio_sm_set_pindirs_with_mask64(pio_, sm_, clk_mask, clk_mask | line_mask);
+
+    pio_gpio_init(pio_, clk_gpio_);
+    pio_gpio_init(pio_, cmd_gpio_);
+    pio_gpio_init(pio_, dat0_gpio_);
+    gpio_pull_up(cmd_gpio_);
+    gpio_pull_up(dat0_gpio_);
+
+    pio_set_clock(kNativeClockHzInit);
+    pio_sm_set_enabled(pio_, sm_, true);
+    return true;
+}
+
+void SdCard::pio_release() {
+    if (pio_ == nullptr) {
+        return;
+    }
+    pio_sm_set_enabled(pio_, sm_, false);
+    pio_remove_program_and_unclaim_sm(&sd_native_program, pio_, sm_, pio_offset_);
+    if (dma_chan_ >= 0) {
+        dma_channel_unclaim(static_cast<uint>(dma_chan_));
+        dma_chan_ = -1;
+    }
+    pio_ = nullptr;
+    gpio_set_function(clk_gpio_, GPIO_FUNC_SIO);
+    gpio_set_function(cmd_gpio_, GPIO_FUNC_SIO);
+    gpio_set_function(dat0_gpio_, GPIO_FUNC_SIO);
+}
+
+void SdCard::pio_set_clock(uint32_t hz) {
+    native_clock_hz_ = hz;
+    float div = static_cast<float>(clock_get_hz(clk_sys)) / (4.0f * static_cast<float>(hz));
+    if (div < 1.0f) {
+        div = 1.0f;
+    }
+    pio_sm_set_clkdiv(pio_, sm_, div);
+}
+
+// Halve the data clock after a failed transfer. False once it is already at
+// the floor, so callers stop retrying.
+bool SdCard::pio_slow_down() {
+    if (native_clock_hz_ / 2 < kNativeClockHzMin) {
+        return false;
+    }
+    pio_set_clock(native_clock_hz_ / 2);
+    _ERROR_PRINT("SD: native clock lowered to %lu Hz\n", static_cast<unsigned long>(native_clock_hz_));
+    return true;
+}
+
+// Point every pin role at one line. Only safe while the SM is parked at
+// dispatch, i.e. after the previous routine's status or data has been read.
+void SdCard::pio_select_line(uint gpio) {
+    pio_sm_set_out_pins(pio_, sm_, gpio, 1);
+    pio_sm_set_set_pins(pio_, sm_, gpio, 1);
+    pio_sm_set_in_pins(pio_, sm_, gpio);
+    pio_sm_set_jmp_pin(pio_, sm_, gpio);
+}
+
+void SdCard::pio_start(uint routine, uint32_t count) {
+    pio_sm_put_blocking(pio_, sm_, ((count - 1u) << 16) | (pio_offset_ + routine));
+}
+
+void SdCard::pio_clocks(uint32_t count) {
+    pio_start(sd_native_offset_clocks, count);
+    (void)pio_sm_get_blocking(pio_, sm_);
+}
+
+void SdCard::pio_tx(uint gpio, const uint32_t* words, uint32_t bits) {
+    pio_select_line(gpio);
+    pio_start(sd_native_offset_send, bits);
+    for (uint32_t i = 0; i < (bits + 31) / 32; ++i) {
+        pio_sm_put_blocking(pio_, sm_, words[i]);
+    }
+    (void)pio_sm_get_blocking(pio_, sm_);
+}
+
+// The last word holds the trailing bits right-aligned. bits must not be a
+// multiple of 32 (see receive in sd_native.pio).
+void SdCard::pio_rx(uint gpio, uint32_t* words, uint32_t bits) {
+    pio_select_line(gpio);
+    pio_start(sd_native_offset_receive, bits);
+    for (uint32_t i = 0; i < bits / 32 + 1; ++i) {
+        words[i] = pio_sm_get_blocking(pio_, sm_);
+    }
+}
+
+// Clock until the line reaches `high`, in short bursts so the timeout is
+// measured in time rather than clocks and so holds at any clock rate.
+bool SdCard::pio_wait_level(uint gpio, bool high, uint32_t timeout_us) {
+    constexpr uint32_t kBurstClocks = 1024;
+    pio_select_line(gpio);
     const absolute_time_t deadline = make_timeout_time_us(timeout_us);
-    while (absolute_time_diff_us(get_absolute_time(), deadline) > 0) {
-        if (gpio_get(dat0_gpio_) != 0) {
+    do {
+        pio_start(high ? sd_native_offset_wait_high : sd_native_offset_wait_low, kBurstClocks);
+        if (pio_sm_get_blocking(pio_, sm_) == 0) {
             return true;
         }
-        (void)clock_read_bit(clk_gpio_, dat0_gpio_, kClockHalfPeriodUsInit);
-    }
+    } while (absolute_time_diff_us(get_absolute_time(), deadline) > 0);
     return false;
+}
+
+// One idle byte (Ncc, at least 8 clocks between commands) and the 48-bit
+// command, sent as one 56-bit burst.
+void SdCard::send_command_frame(uint8_t command, uint32_t argument) {
+    uint8_t frame[6] = {
+        static_cast<uint8_t>(0x40u | (command & 0x3Fu)),
+        static_cast<uint8_t>((argument >> 24) & 0xFFu),
+        static_cast<uint8_t>((argument >> 16) & 0xFFu),
+        static_cast<uint8_t>((argument >> 8) & 0xFFu),
+        static_cast<uint8_t>(argument & 0xFFu),
+        0,
+    };
+    frame[5] = static_cast<uint8_t>((crc7_sd(frame, 5) << 1) | 0x01u);
+
+    const uint32_t words[2] = {
+        0xFF000000u | (static_cast<uint32_t>(frame[0]) << 16) |
+            (static_cast<uint32_t>(frame[1]) << 8) | frame[2],
+        (static_cast<uint32_t>(frame[3]) << 24) | (static_cast<uint32_t>(frame[4]) << 16) |
+            (static_cast<uint32_t>(frame[5]) << 8),
+    };
+    pio_tx(cmd_gpio_, words, 56);
+}
+
+// A 48-bit response. Stops on its end bit, with no trailing clocks: after
+// CMD17 the read block's start bit can follow within two clocks, and an
+// extra clock here would clock it past unseen.
+bool SdCard::read_response_48(ParsedResponse48* out) {
+    if (!pio_wait_level(cmd_gpio_, false, kResponseTimeoutUs)) {
+        return false;
+    }
+
+    // The 47 bits after the start bit: transmission bit, 6-bit index,
+    // 32-bit payload, CRC7, end bit.
+    uint32_t words[2];
+    pio_rx(cmd_gpio_, words, 47);
+    const uint64_t bits = (static_cast<uint64_t>(words[0]) << 15) | (words[1] & 0x7FFFu);
+
+    // https://users.ece.utexas.edu/~valvano/EE345M/SD_Physical_Layer_Spec.pdf
+    // payload of 0x00000900 means bits 12:9 [CURRENT_STATE] and 8 [READY_FOR_DATA] are set,
+    // Current State of 0b0100 = Transfer state, and Ready for Data = 1 means the card is ready to accept the next command or data block,
+    const bool transmission_bit = ((bits >> 46) & 1u) != 0;
+    const bool end_bit = (bits & 1u) != 0;
+    _DEBUG_PRINT("SD: read_response_48 bits=0x%012llX\n", static_cast<unsigned long long>(bits));
+    if (transmission_bit || !end_bit) {
+        return false;
+    }
+
+    out->command_index = static_cast<uint8_t>((bits >> 40) & 0x3Fu);
+    out->payload = static_cast<uint32_t>(bits >> 8);
+    out->valid = true;
+    return true;
+}
+
+bool SdCard::read_data_block(uint8_t* buffer) {
+    if (!pio_wait_level(dat0_gpio_, false, kReadStartTimeoutUs)) {
+        _ERROR_PRINT("SD: read timed out waiting for the data start bit\n");
+        return false;
+    }
+
+    // DMA the whole block out of the RX FIFO. Byte-swapping each word puts
+    // the MSB-first bit stream into memory in byte order.
+    dma_channel_config c = dma_channel_get_default_config(static_cast<uint>(dma_chan_));
+    channel_config_set_transfer_data_size(&c, DMA_SIZE_32);
+    channel_config_set_read_increment(&c, false);
+    channel_config_set_write_increment(&c, true);
+    channel_config_set_dreq(&c, pio_get_dreq(pio_, sm_, false));
+    channel_config_set_bswap(&c, true);
+    dma_channel_configure(static_cast<uint>(dma_chan_), &c, g_block_words, &pio_->rxf[sm_],
+                          kReadBlockWords, true);
+
+    pio_select_line(dat0_gpio_);
+    pio_start(sd_native_offset_receive, kReadBlockBits);
+    dma_channel_wait_for_finish_blocking(static_cast<uint>(dma_chan_));
+
+    std::memcpy(buffer, g_block_words, kSectorSize);
+
+    // The tail word holds CRC16 and the end bit, right-aligned; undo the swap.
+    const uint32_t tail = __builtin_bswap32(g_block_words[kBlockWords]);
+    const uint16_t received = static_cast<uint16_t>(tail >> 1);
+    const uint16_t computed = calculate_sd_crc16_fast(buffer, kSectorSize);
+    if ((tail & 1u) == 0) {
+        _ERROR_PRINT("SD: read block missing its end bit\n");
+        return false;
+    }
+    if (received != computed) {
+        _ERROR_PRINT("SD: read CRC mismatch (card=0x%04X computed=0x%04X)\n", received, computed);
+        return false;
+    }
+    return true;
+}
+
+bool SdCard::write_data_block(const uint8_t* buffer) {
+    const uint16_t crc = calculate_sd_crc16_fast(buffer, kSectorSize);
+    std::memcpy(g_block_words, buffer, kSectorSize);
+
+    // 0xFE: seven high bits give the card its Nwr clocks before the start bit.
+    const uint32_t lead = 0xFE000000u;
+    pio_tx(dat0_gpio_, &lead, 8);
+
+    // The data, by DMA into the TX FIFO. The routine has to be queued first
+    // or the data words would be taken as a command.
+    dma_channel_config c = dma_channel_get_default_config(static_cast<uint>(dma_chan_));
+    channel_config_set_transfer_data_size(&c, DMA_SIZE_32);
+    channel_config_set_read_increment(&c, true);
+    channel_config_set_write_increment(&c, false);
+    channel_config_set_dreq(&c, pio_get_dreq(pio_, sm_, true));
+    channel_config_set_bswap(&c, true);
+    dma_channel_configure(static_cast<uint>(dma_chan_), &c, &pio_->txf[sm_], g_block_words,
+                          kBlockWords, false);
+
+    pio_select_line(dat0_gpio_);
+    pio_start(sd_native_offset_send, kSectorSize * 8);
+    dma_channel_start(static_cast<uint>(dma_chan_));
+    (void)pio_sm_get_blocking(pio_, sm_);
+
+    // CRC16 then the end bit
+    const uint32_t tail = (static_cast<uint32_t>(crc) << 16) | 0x8000u;
+    pio_tx(dat0_gpio_, &tail, 17);
+
+    // CRC status: a start bit, then 3 status bits and an end bit. 010 is
+    // accepted, 101 a CRC error and 110 a write error.
+    if (!pio_wait_level(dat0_gpio_, false, kCrcStatusTimeoutUs)) {
+        _ERROR_PRINT("SD: write got no CRC status from the card\n");
+        return false;
+    }
+    uint32_t token = 0;
+    pio_rx(dat0_gpio_, &token, 4);
+    const uint8_t status = static_cast<uint8_t>((token >> 1) & 0x07u);
+
+    // DAT0 is held low while the card programs the block.
+    if (!pio_wait_level(dat0_gpio_, true, kWriteBusyTimeoutUs)) {
+        _ERROR_PRINT("SD: write timed out while the card was programming\n");
+        return false;
+    }
+
+    if (status != 0b010) {
+        _ERROR_PRINT("SD: write rejected, status=0b%u%u%u\n",
+                     (status >> 2) & 1u, (status >> 1) & 1u, status & 1u);
+        return false;
+    }
+    return true;
+}
+
+bool SdCard::wait_ready(uint32_t timeout_us) {
+    return pio_wait_level(dat0_gpio_, true, timeout_us);
 }
 
 void SdCard::send_command_r0(uint8_t command, uint32_t argument) {
     // R0 = no response (e.g. CMD0 in native SD mode).
     _DEBUG_PRINT("SD: CMD%d (no response expected)\n", command);
-    send_command_frame(clk_gpio_, cmd_gpio_, command, argument, kClockHalfPeriodUsInit);
+    send_command_frame(command, argument);
     // Clock out 8 extra cycles so the card fully processes the command.
-    for (int i = 0; i < 8; ++i) {
-        clock_high(clk_gpio_, kClockHalfPeriodUsInit);
-        clock_low(clk_gpio_, kClockHalfPeriodUsInit);
-    }
-    cmd_release(cmd_gpio_);
+    pio_clocks(8);
 }
 
 bool SdCard::send_command_r1(uint8_t command, uint32_t argument, uint32_t* status) {
     _DEBUG_PRINT("SD: CMD%d arg=0x%08X\n", command, argument);
-    if (!wait_ready(500000)) {
+    if (!wait_ready(kReadyTimeoutUs)) {
         return false;
     }
-    _DEBUG_PRINT("SD: CMD%d ready, sending command frame\n", command);
-    send_command_frame(clk_gpio_, cmd_gpio_, command, argument, kClockHalfPeriodUsInit);
+    send_command_frame(command, argument);
 
     ParsedResponse48 response{};
-    _DEBUG_PRINT("SD: CMD%d waiting for response\n", command);
-    if (!read_response_48(clk_gpio_, cmd_gpio_, kClockHalfPeriodUsInit, &response)) {
+    if (!read_response_48(&response)) {
         return false;
     }
     _DEBUG_PRINT("SD: CMD%d got response (cmd_index=%d, payload=0x%08X)\n", command, response.command_index, response.payload);
     if (response.command_index != command) {
         return false;
     }
-    _DEBUG_PRINT("SD: CMD%d response valid\n", command);
     if (status != nullptr) {
         *status = response.payload;
     }
@@ -871,13 +865,13 @@ bool SdCard::send_command_r1(uint8_t command, uint32_t argument, uint32_t* statu
 }
 
 bool SdCard::send_command_r3r7(uint8_t command, uint32_t argument, uint32_t* payload) {
-    if (!wait_ready(500000)) {
+    if (!wait_ready(kReadyTimeoutUs)) {
         return false;
     }
-    send_command_frame(clk_gpio_, cmd_gpio_, command, argument, kClockHalfPeriodUsInit);
+    send_command_frame(command, argument);
 
     ParsedResponse48 response{};
-    if (!read_response_48(clk_gpio_, cmd_gpio_, kClockHalfPeriodUsInit, &response)) {
+    if (!read_response_48(&response)) {
         return false;
     }
     // R3 (OCR) response sets command index bits to 0x3F, not the actual command.
@@ -890,38 +884,29 @@ bool SdCard::send_command_r3r7(uint8_t command, uint32_t argument, uint32_t* pay
 
 bool SdCard::send_command_r2(uint8_t command, uint32_t argument) {
     // R2 response is 136 bits. We must consume it fully so CMD line is free for CMD3.
-    if (!wait_ready(500000)) {
+    if (!wait_ready(kReadyTimeoutUs)) {
         return false;
     }
-    send_command_frame(clk_gpio_, cmd_gpio_, command, argument, kClockHalfPeriodUsInit);
+    send_command_frame(command, argument);
 
-    constexpr uint32_t kStartTimeoutBits = 20000;
-    bool found_start = false;
-    for (uint32_t i = 0; i < kStartTimeoutBits; ++i) {
-        if (!clock_read_bit(clk_gpio_, cmd_gpio_, kClockHalfPeriodUsInit)) {
-            found_start = true;
-            break;
-        }
-    }
-    _DEBUG_PRINT("SD: CMD2 R2 found_start=%d\n", found_start);
-    if (!found_start) {
+    if (!pio_wait_level(cmd_gpio_, false, kResponseTimeoutUs)) {
+        _DEBUG_PRINT("SD: CMD%d R2 no start bit\n", command);
         return false;
     }
     // Discard remaining 135 bits (transmission + reserved + CID[127:0] + CRC + end).
-    for (int i = 0; i < 135; ++i) {
-        (void)clock_read_bit(clk_gpio_, cmd_gpio_, kClockHalfPeriodUsInit);
-    }
+    uint32_t cid[135 / 32 + 1];
+    pio_rx(cmd_gpio_, cid, 135);
     return true;
 }
 
 bool SdCard::send_command_r6(uint8_t command, uint32_t argument, uint32_t* payload) {
-    if (!wait_ready(500000)) {
+    if (!wait_ready(kReadyTimeoutUs)) {
         return false;
     }
-    send_command_frame(clk_gpio_, cmd_gpio_, command, argument, kClockHalfPeriodUsInit);
+    send_command_frame(command, argument);
 
     ParsedResponse48 response{};
-    if (!read_response_48(clk_gpio_, cmd_gpio_, kClockHalfPeriodUsInit, &response)) {
+    if (!read_response_48(&response)) {
         return false;
     }
     if (response.command_index != command) {
@@ -944,18 +929,12 @@ bool SdCard::initialize_native() {
         gpio_pull_up(cs_gpio_);
     }
 
-    gpio_init(clk_gpio_);
-    gpio_set_dir(clk_gpio_, GPIO_OUT);
-    gpio_put(clk_gpio_, 0);
+    if (!pio_setup()) {
+        return false;
+    }
 
-    gpio_init(cmd_gpio_);
-    cmd_release(cmd_gpio_);
-
-    gpio_init(dat0_gpio_);
-    gpio_set_dir(dat0_gpio_, GPIO_IN);
-    gpio_pull_up(dat0_gpio_);
-
-    send_clocks_with_idle_cmd(clk_gpio_, cmd_gpio_, 80, kClockHalfPeriodUsInit);
+    // >= 74 clocks with CMD high is the card's power-up wake sequence.
+    pio_clocks(80);
 
     // CMD0 is R0 in native SD mode — the card resets to idle with no response.
     send_command_r0(kCmd0, 0);
@@ -1020,6 +999,9 @@ bool SdCard::initialize_native() {
         }
     }
 
+    // Identification done - wind the clock up for data transfers.
+    pio_set_clock(kNativeClockHzData);
+
     _DEBUG_PRINT("\nSD: init done (%s, RCA=0x%04X)\n", high_capacity_ ? "SDHC/SDXC" : "SDSC", rca_);
     return true;
 }
@@ -1033,15 +1015,18 @@ bool SdCard::read_sector(uint32_t lba, uint8_t* buffer, size_t size) {
                                    : read_sector_native(lba, buffer, size);
 }
 
+// A failed block is retried at a lower clock, in case the wiring cannot hold
+// the current one.
 bool SdCard::read_sector_native(uint32_t lba, uint8_t* buffer, size_t size) {
-
+    (void)size;
     const uint32_t argument = high_capacity_ ? lba : (lba * kSectorSize);
-    uint32_t status = 0;
-    if (!send_command_r1(kCmd17, argument, &status)) {
-        return false;
-    }
-
-    return read_data_block_1bit(clk_gpio_, cmd_gpio_, dat0_gpio_, kClockHalfPeriodUsData, buffer, size);
+    do {
+        uint32_t status = 0;
+        if (send_command_r1(kCmd17, argument, &status) && read_data_block(buffer)) {
+            return true;
+        }
+    } while (pio_slow_down());
+    return false;
 }
 
 
@@ -1055,14 +1040,13 @@ bool SdCard::write_sector(uint32_t lba, const uint8_t* buffer, size_t size) {
 }
 
 bool SdCard::write_sector_native(uint32_t lba, const uint8_t* buffer, size_t size) {
-
+    (void)size;
     const uint32_t argument = high_capacity_ ? lba : (lba * kSectorSize);
     uint32_t status = 0;
-    if (!send_command_r1(kCmd24, argument, &status)) {
-        return false;
-    }
-
-    bool r = write_data_block_1bit(clk_gpio_, cmd_gpio_, dat0_gpio_, kClockHalfPeriodUsData, buffer, size);
+    bool r = false;
+    do {
+        r = send_command_r1(kCmd24, argument, &status) && write_data_block(buffer);
+    } while (!r && pio_slow_down());
 
         // now use SEND_STATUS to see what is happening
     while(true) {

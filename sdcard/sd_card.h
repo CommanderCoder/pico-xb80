@@ -7,7 +7,10 @@
 
 #include "pico/stdlib.h"
 #include "pico/types.h"
+#include "hardware/pio.h"
 #include "hardware/spi.h"
+
+struct ParsedResponse48;
 
 // Pass as cs_gpio when SD pin 1 (CS/DAT3) is not wired to a GPIO at all.
 // Without it there is no way to select SPI mode, so the card is driven in
@@ -15,7 +18,7 @@
 static constexpr uint kSdNoPin = ~0u;
 
 enum class SdBusMode : uint8_t {
-    Native1Bit,  // bit-banged SD native mode, 1-bit DAT bus
+    Native1Bit,  // SD native mode, 1-bit DAT bus, clocked by PIO
     Spi,         // hardware SPI block (spi0/spi1), 8 bits per transfer
 };
 
@@ -54,13 +57,13 @@ constexpr uint kSdDat0GpioRevisionB = 24;   // ditto, where Revision B put it
 //   functions of one SPI instance (see spi_instance_for() in sd_card.cpp) -
 //   the bank-0 pinmap fixes which pins those are, it is not a free choice.
 //
-//   Native 1-bit is the fallback and the mode this driver has always used:
-//   it bit-bangs CMD/CLK/DAT0 with sleep_us() timing
-//   (kClockHalfPeriodUsData = 1us => ~500kHz) and busy-waits the CPU for the
-//   whole 512-byte sector, unlike the Z80 side which is all PIO+DMA. DAT1/DAT2
-//   are never referenced and DAT3 is only held high (as a pull-up on cs_gpio,
-//   which is the same physical pin), so the card stays at its default 1-bit
-//   bus width.
+//   Native 1-bit is the fallback, and the only option on Revision A. A PIO
+//   state machine (sd_native.pio, normally on pio2) generates CLK and shifts
+//   CMD/DAT0, and data blocks move between it and memory by DMA. It runs at
+//   400kHz for identification and kNativeClockHzData afterwards, backing off
+//   if blocks fail their CRC. DAT1/DAT2 are never referenced and DAT3 is only
+//   held high (as a pull-up on cs_gpio, which is the same physical pin), so
+//   the card stays at its default 1-bit bus width.
 //
 // initialize() probes SPI first when the wiring allows it and falls back to
 // native 1-bit if the card does not answer. The probe order matters: a card
@@ -71,9 +74,8 @@ constexpr uint kSdDat0GpioRevisionB = 24;   // ditto, where Revision B put it
 //
 // Still open on the native path: 4-bit mode would roughly 4x DAT throughput
 // per clock but needs DAT1-DAT3 on real GPIOs, ACMD6 after CMD55 during init,
-// and a 4-bit read/write_data_block. And a PIO-based clocking scheme (like the
-// Z80 bus interface already uses) would beat bit-banging outright and free the
-// core during transfers. Both only matter on boards where SPI is unavailable.
+// and a 4-bit variant of the PIO program. The CPU also still waits for each
+// block's DMA to finish rather than doing other work meanwhile.
 class SdCard {
 public:
     // cmd_gpio is SD pin 2 (CMD in native mode, DI/MOSI in SPI mode),
@@ -87,6 +89,7 @@ public:
     // 1-bit for Revision A, GPIO24 and SPI for Revision B. Pair it with
     // detect_board_revision().
     explicit SdCard(SdBoardRevision revision);
+    ~SdCard();
 
     // Works out which board this is by looking for the 10k pull-up that the
     // SD_DAT0 net carries on the board itself, so it needs no card inserted
@@ -105,6 +108,20 @@ public:
 private:
     // --- native 1-bit mode ---
     bool initialize_native();
+    bool pio_setup();
+    void pio_release();
+    void pio_set_clock(uint32_t hz);
+    bool pio_slow_down();
+    void pio_select_line(uint gpio);
+    void pio_start(uint routine, uint32_t count);
+    void pio_clocks(uint32_t count);
+    void pio_tx(uint gpio, const uint32_t* words, uint32_t bits);
+    void pio_rx(uint gpio, uint32_t* words, uint32_t bits);
+    bool pio_wait_level(uint gpio, bool high, uint32_t timeout_us);
+    void send_command_frame(uint8_t command, uint32_t argument);
+    bool read_response_48(ParsedResponse48* out);
+    bool read_data_block(uint8_t* buffer);
+    bool write_data_block(const uint8_t* buffer);
     bool wait_ready(uint32_t timeout_us);
     void send_command_r0(uint8_t command, uint32_t argument);
     bool send_command_r2(uint8_t command, uint32_t argument);
@@ -130,6 +147,11 @@ private:
     bool probe_spi_;
     SdBusMode mode_;
     spi_inst_t* spi_;
+    PIO pio_;
+    uint sm_;
+    uint pio_offset_;
+    int dma_chan_;
+    uint32_t native_clock_hz_;
     uint16_t rca_;
     bool high_capacity_;
 };

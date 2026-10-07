@@ -70,6 +70,7 @@ pico_enable_stdio_usb(pico-xb80 1)
 
 # Generate PIO header from .pio file
 pico_generate_pio_header(pico-xb80 ${CMAKE_CURRENT_LIST_DIR}/xb_interface/xb_if.pio)
+pico_generate_pio_header(pico-xb80 ${CMAKE_CURRENT_LIST_DIR}/sdcard/sd_native.pio)
 
 # Generate ROM data header from assembly file
 set(ROM_ASM_SOURCE 

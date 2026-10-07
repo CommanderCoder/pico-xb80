@@ -1,0 +1,93 @@
+;
+; Copyright (c) Andrew Hague (Commander Coder), 21 September 2026
+;
+; This code may not be reused, in whole or in part, without attribution
+; to the author, Andrew Hague (Commander Coder).
+;
+; SD card native 1-bit bus, clocked by PIO instead of bit-banged GPIO.
+;
+; CLK is the side-set pin and idles low. Every other pin role - OUT, SET, IN
+; and the JMP pin - is pointed by the CPU at whichever line the next routine
+; works on (CMD or DAT0), so the same handful of routines serve both.
+;
+; The CPU drives it one routine at a time through the TX FIFO. A command word
+; is (count << 16) | absolute routine address; `dispatch` loads the count
+; into X and jumps. Every routine except `receive` finishes by pushing one
+; status word - 0 for done/found, 0xFFFFFFFF for timed out - so the CPU knows
+; the SM is back at `dispatch` and the pin roles can safely be changed again.
+; `receive` pushes its data instead.
+;
+; One bit is 4 PIO cycles, 2 low then 2 high, so the SD clock is the SM clock
+; divided by 4. The card changes its outputs just after the falling edge and
+; samples ours on the rising edge, so:
+;   - we change CMD/DAT0 on the falling edge, a half period before the card
+;     samples them
+;   - we sample on the last cycle of the high phase, i.e. as late as possible
+;     before the card's next change, which gives the slow R26 (200R) link on
+;     DAT0 the most time to settle
+;
+; The clock is only ever stopped low between routines, which the SD spec
+; allows at any point.
+;
+; Shift directions are both left (MSB first, the order SD uses on the wire)
+; with autopull/autopush at 32 bits.
+
+.program sd_native
+.side_set 1
+
+.wrap_target
+public dispatch:
+    pull block              side 0
+    out x, 16               side 0      ; count
+    out pc, 16              side 0      ; routine
+
+; X+1 clocks with CMD and DAT0 left alone (released, pulled up)
+public clocks:
+    nop                     side 1 [1]
+    jmp x-- clocks          side 0 [1]
+    jmp done_ok             side 0
+
+; Drive X+1 bits out of the TX FIFO onto the line, then release it
+public send:
+    set pindirs, 1          side 0
+send_bit:
+    out pins, 1             side 0 [1]
+    jmp x-- send_bit        side 1 [1]
+    set pindirs, 0          side 0
+    jmp done_ok             side 0
+
+; Clock X+1 bits in. Full words go out by autopush; the trailing partial word
+; is pushed here, so X+1 must not be a multiple of 32 or that push would add
+; an extra word the CPU is not expecting.
+public receive:
+    nop                     side 1
+    in pins, 1              side 1
+    jmp x-- receive         side 0 [1]
+    push                    side 0
+    jmp dispatch            side 0
+
+; Clock until the line reads low (a start bit, which is consumed), at most
+; X+1 times
+public wait_low:
+    nop                     side 1
+    jmp pin wait_low_next   side 1
+    jmp done_ok             side 0
+wait_low_next:
+    jmp x-- wait_low        side 0 [1]
+    jmp done_timeout        side 0
+
+; Clock until the line reads high (the card has stopped signalling busy), at
+; most X+1 times
+public wait_high:
+    nop                     side 1
+    jmp pin done_ok         side 1
+    jmp x-- wait_high       side 0 [1]
+
+done_timeout:
+    mov isr, ~null          side 0
+    jmp do_push             side 0
+done_ok:
+    mov isr, null           side 0
+do_push:
+    push                    side 0
+.wrap
