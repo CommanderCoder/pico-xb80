@@ -635,9 +635,9 @@ static void eb_stall_report(const char *where, uint16_t flag_addr, uint16_t data
     uint16_t z_captured = (uint16_t)((rd >> 1) & 0xFFFF);
     uint16_t z_target   = (uint16_t)((wr >> 1) & 0xFFFF);
 
-    printf("STALL in %s: flag@0x%04X=0x%02X data@0x%04X=0x%02X | "
+    printf("STALL in %s: FLAG=0x%02X DATA=0x%02X | "
            "write chain: last captured addr=0x%04X, current write target=0x%04X%s\n",
-           where, flag_addr, eb_get(flag_addr), data_addr, eb_get(data_addr),
+           where, eb_get(flag_addr), eb_get(data_addr),
            z_captured, z_target,
            (z_captured != z_target) ? "  <-- MISMATCH" : "");
 }
