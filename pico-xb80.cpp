@@ -341,7 +341,7 @@ int main(void) {
 
     // Start the Z80 expansion bus interface (PIO + DMA shadow memory). The
     // SD card and FatFs are brought up later by sdinit() from the command loop.
-    start_xb_interface();
+    xb_if_start();
 
     // Initialise the Sharp MZ series interface
     SharpMZ_initialise();

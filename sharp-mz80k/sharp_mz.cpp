@@ -35,6 +35,34 @@ char upper(char c){
 }
 
 
+#define SAVE 0x80 // using filename
+#define LOAD 0x81 // using filename
+#define ASTART 0x82
+#define FILELIST 0x83 // list all filenames
+#define FILEDEL 0x84
+#define FILEREN 0x85
+#define FILEDUMP 0x86
+#define FILECOPY 0x87
+#define MONITOR_WHEAD 0x91
+#define MONITOR_WDATA 0x92
+#define MONITOR_LHEAD 0x93
+#define MONITOR_LDATA 0x94
+#define BOOTLOAD 0x95
+
+// Index-based commands. The index refers to the listing built by the last
+// FILECOUNT, which is what the menu on the Z80 is showing, so these always act
+// on exactly the row the user picked even when several files share a name.
+#define FILECOUNT 0xA0 // get file count
+#define FILEINFO 0xA1 // get file info by index
+#define FILELOAD 0xA2 // load using INDEX not filename
+#define FILEDEL_IDX 0xA3
+#define FILEREN_IDX 0xA4
+#define FILEDUMP_IDX 0xA5
+#define FILECOPY_IDX 0xA6
+#define ASTART_IDX 0xA7
+
+
+
 typedef unsigned char byte;
 
 char ROOT_DIR[12] = "/MZ_FD"; // Root directory for MZF files
@@ -275,7 +303,7 @@ void addmzf(char *f_name)
 void rcv_block(char* buff, int size)
 {
   for (unsigned int lp1 = 0; lp1 < size; lp1++){
-    buff[lp1] = recbyte();
+    buff[lp1] = xb_if_recbyte();
   }
 }
 
@@ -430,7 +458,7 @@ static bool ibf_name_taken(const char *name, const char *except_path)
 // (resolve_name, ibf_name_taken) will overwrite the list entries.
 static bool recv_source_index(char *path, size_t path_len)
 {
-  uint8_t index = recbyte();
+  uint8_t index = xb_if_recbyte();
   if (index >= getFileCount())
   {
     return false;
@@ -478,24 +506,24 @@ void f_save()
   // Get the program name
   for (unsigned int lp1 = 0; lp1 <= 16; lp1++)
   {
-    p_name[lp1] = recbyte();
+    p_name[lp1] = xb_if_recbyte();
   }
   p_name[15] = 0x0D;
   p_name[16] = 0x00;
   
   // Get start address
-  int s_adrs1 = recbyte();
-  int s_adrs2 = recbyte();
+  int s_adrs1 = xb_if_recbyte();
+  int s_adrs2 = xb_if_recbyte();
   unsigned int s_adrs = s_adrs1 + s_adrs2 * 256;
   
   // Get end address
-  int e_adrs1 = recbyte();
-  int e_adrs2 = recbyte();
+  int e_adrs1 = xb_if_recbyte();
+  int e_adrs2 = xb_if_recbyte();
   unsigned int e_adrs = e_adrs1 + e_adrs2 * 256;
   
   // Get execution address
-  int g_adrs1 = recbyte();
-  int g_adrs2 = recbyte();
+  int g_adrs1 = xb_if_recbyte();
+  int g_adrs2 = xb_if_recbyte();
   unsigned int g_adrs = g_adrs1 + g_adrs2 * 256;
   
   // File size calculation
@@ -518,7 +546,7 @@ void f_save()
   if (current_file.open(m_name_copy, FILE_WRITE) >= 0)  // FILE_WRITE mode
   {
     // Sending status code (OK)
-    sndbyte(0x00);
+    xb_if_sndbyte(0x00);
     
     uint8_t mode_byte = 0x01;
     current_file.write(&mode_byte, 1, &bw);
@@ -556,7 +584,7 @@ void f_save()
       int i = 0;
       while (i <= 255 && lp1 <= f_length - 1)
       {
-        s_data[i] = recbyte();
+        s_data[i] = xb_if_recbyte();
         i++;
         lp1++;
       }
@@ -568,7 +596,7 @@ void f_save()
   else 
   {
     // Send status code (ERROR)
-    sndbyte(0xF1);
+    xb_if_sndbyte(0xF1);
     sdinit();
   }
 }
@@ -578,7 +606,7 @@ void f_send(const char* f_name_copy)
   // Try to open file from SD card
   if (current_file.open(f_name_copy, FILE_READ) >= 0)  // FILE_READ mode
   {
-    sndbyte(0x00);  // ok - got the file
+    xb_if_sndbyte(0x00);  // ok - got the file
     
     // Read file type
     uint8_t wk1 = current_file.readByte();
@@ -591,7 +619,7 @@ void f_send(const char* f_name_copy)
       // uint8_t char_repr = (wk1 >= 32 && wk1 <= 126) ? wk1 : '.'; // printable ASCII or dot
 
       //  _DEBUG("%c ",char_repr);
-      sndbyte(wk1);
+      xb_if_sndbyte(wk1);
     }
     
     // Get file size
@@ -614,12 +642,12 @@ void f_send(const char* f_name_copy)
   
 
     // Send metadata back to Z80
-    sndbyte(s_adrs1);
-    sndbyte(s_adrs2);
-    sndbyte(f_length1);
-    sndbyte(f_length2);
-    sndbyte(g_adrs1);
-    sndbyte(g_adrs2);
+    xb_if_sndbyte(s_adrs1);
+    xb_if_sndbyte(s_adrs2);
+    xb_if_sndbyte(f_length1);
+    xb_if_sndbyte(f_length2);
+    xb_if_sndbyte(g_adrs1);
+    xb_if_sndbyte(g_adrs2);
     
     // Seek to data section (skip to byte 128)
     current_file.seek(128);
@@ -631,7 +659,7 @@ void f_send(const char* f_name_copy)
       // uint8_t char_repr = (i_data >= 32 && i_data <= 126) ? i_data : '.'; // printable ASCII or dot
 
       // _DEBUG("%02x %c\n", i_data, char_repr);
-      sndbyte(i_data);
+      xb_if_sndbyte(i_data);
       // sleep_ms(100);
     }
     
@@ -639,7 +667,7 @@ void f_send(const char* f_name_copy)
   }
   else
   {
-    sndbyte(0xF1);  // File not found error
+    xb_if_sndbyte(0xF1);  // File not found error
   }
 }
 
@@ -659,7 +687,7 @@ void f_load(void)
   }
   else
   {
-    sndbyte(0xF1);  // File not found error
+    xb_if_sndbyte(0xF1);  // File not found error
   }
 }
 
@@ -711,19 +739,19 @@ static void astart_core(const char *src)
         current_file_for_copy.close();  // Close both files
         
         // Sending status code (OK)
-        sndbyte(0x00);
+        xb_if_sndbyte(0x00);
       }
       else
       {
         // Send status code (ERROR)
-        sndbyte(0xF1);
+        xb_if_sndbyte(0xF1);
         sdinit();
       }
     }
     else
     {
       // Send status code (ERROR)
-      sndbyte(0xF1);
+      xb_if_sndbyte(0xF1);
       sdinit();
     }
   }
@@ -743,7 +771,7 @@ void astart(void)
   }
   else
   {
-    sndbyte(0xF1);
+    xb_if_sndbyte(0xF1);
     sdinit();
   }
 }
@@ -758,7 +786,7 @@ void astart_idx(void)
   }
   else
   {
-    sndbyte(0xF1);
+    xb_if_sndbyte(0xF1);
     sdinit();
   }
 }
@@ -767,20 +795,20 @@ void sendFileName(const uint8_t index)
 {
   uint8_t FileCount = getFileCount();
   if (index >= FileCount || index >= 255) {
-    sndbyte(0xF1); // error: index out of bounds
+    xb_if_sndbyte(0xF1); // error: index out of bounds
     return;
   }
-  sndbyte(0x00); // ok - got the file name
+  xb_if_sndbyte(0x00); // ok - got the file name
 
   // File type first, so the ROM can honour the BASIC/machine-code filter
-  sndbyte(getFileAttr(index));
+  xb_if_sndbyte(getFileAttr(index));
 
   // send up to 32 characters of the IBF name, including null terminator if present
   // terminate at 0
   const char* name = getDisplayName(index);
   for (int i = 0; i < 32; i++) {
     char c = name[i];
-    sndbyte(c);
+    xb_if_sndbyte(c);
     if (c == '\0') break; // stop sending if we hit the null terminator
   }
 }
@@ -793,7 +821,7 @@ void sendFileData(const uint8_t index)
     uint8_t FileCount = getFileCount();
 
   if (index >= FileCount || index >= 255) {
-    sndbyte(0xF1); // error: index out of bounds
+    xb_if_sndbyte(0xF1); // error: index out of bounds
     return;
   }
 
@@ -835,10 +863,10 @@ void dirlist(void)
 
       for (unsigned int lp1 = 0; lp1 < 36 && name[lp1] != '\0'; lp1++)
       {
-        sndbyte(upper(name[lp1]));
+        xb_if_sndbyte(upper(name[lp1]));
       }
-      sndbyte(0x0D);
-      sndbyte(0x00);
+      xb_if_sndbyte(0x0D);
+      xb_if_sndbyte(0x00);
       shown++;
     }
     i++;
@@ -846,10 +874,10 @@ void dirlist(void)
     // Pause after a screenful
     if (shown >= 20)
     {
-      sndbyte(0xFE);  // Request for instructions
+      xb_if_sndbyte(0xFE);  // Request for instructions
 
       // Selection: 0 = continue, 'B' = previous page, anything else = stop
-      unsigned int br_chk = recbyte();
+      unsigned int br_chk = xb_if_recbyte();
       if (br_chk != 0 && br_chk != 0x42) return;
 
       if (br_chk == 0x42)
@@ -863,8 +891,8 @@ void dirlist(void)
   }
 
   // Send termination
-  sndbyte(0xFF);
-  sndbyte(0x00);
+  xb_if_sndbyte(0xFF);
+  xb_if_sndbyte(0x00);
 }
 
 
@@ -873,27 +901,27 @@ void dirlist(void)
 static void del_core(const char *path)
 {
   // Sending status code (OK)
-  sndbyte(0x00);
+  xb_if_sndbyte(0x00);
 
   // Receive processing selection (0: Continue DELETE, Non-zero: CANCEL)
-  if (recbyte() == 0x00)
+  if (xb_if_recbyte() == 0x00)
   {
     if (g_fatfs->remove(path) == FR_OK)
     {
       // Sending status code (OK)
-      sndbyte(0x00);
+      xb_if_sndbyte(0x00);
     }
     else
     {
       // Send status code (Error)
-      sndbyte(0xF1);
+      xb_if_sndbyte(0xF1);
       sdinit();
     }
   }
   else
   {
     // Send status code (Cancel)
-    sndbyte(0x01);
+    xb_if_sndbyte(0x01);
   }
 }
 
@@ -910,7 +938,7 @@ void f_del(void)
   }
   else
   {
-    sndbyte(0xF1);
+    xb_if_sndbyte(0xF1);
     sdinit();
   }
 }
@@ -925,7 +953,7 @@ void f_del_idx(void)
   }
   else
   {
-    sndbyte(0xF1);
+    xb_if_sndbyte(0xF1);
   }
 }
 
@@ -934,14 +962,14 @@ void f_del_idx(void)
 static void ren_core(const char *path)
 {
   // Sending status code (OK)
-  sndbyte(0x00);
+  xb_if_sndbyte(0x00);
 
   // Get new filename
   char n_name[40];
   recv_name(n_name, sizeof(n_name));
 
   // Sending status code (OK)
-  sndbyte(0x00);
+  xb_if_sndbyte(0x00);
 
   // Fail if the new name is already in use as an IBF name
   char new_path[300];
@@ -950,7 +978,7 @@ static void ren_core(const char *path)
   if (ibf_name_taken(n_name, path))
   {
     _DEBUG("%s (%s) already exists\n", n_name, sharpToAsciiDbg(n_name));
-    sndbyte(0xFF);
+    xb_if_sndbyte(0xFF);
     return;
   }
 
@@ -959,12 +987,12 @@ static void ren_core(const char *path)
   if (f_rename(path, new_path) == FR_OK && write_ibf_name(new_path, n_name))
   {
     // Sending status code (OK)
-    sndbyte(0x00);
+    xb_if_sndbyte(0x00);
   }
   else
   {
     // Sending status code (Error)
-    sndbyte(0xFF);
+    xb_if_sndbyte(0xFF);
   }
 }
 
@@ -981,7 +1009,7 @@ void f_ren(void)
   }
   else
   {
-    sndbyte(0xF1);
+    xb_if_sndbyte(0xF1);
     sdinit();
   }
 }
@@ -996,7 +1024,7 @@ void f_ren_idx(void)
   }
   else
   {
-    sndbyte(0xF1);
+    xb_if_sndbyte(0xF1);
   }
 }
 
@@ -1008,7 +1036,7 @@ static void dump_core(const char *f_name)
 {
   {
     // Sending status code (OK)
-    sndbyte(0x00);
+    xb_if_sndbyte(0x00);
 
     // Open file for reading
     if (current_file.open(f_name, FILE_READ) >= 0)
@@ -1027,14 +1055,14 @@ static void dump_core(const char *f_name)
       while (lp1 < f_length)
       {
         // Send address at top of screen
-        sndbyte(lp1 % 256);
-        sndbyte(lp1 / 256);
+        xb_if_sndbyte(lp1 % 256);
+        xb_if_sndbyte(lp1 / 256);
         
         int i = 0;
         // Send actual data (128 bytes per scrdeen)
         while (i < 128 && lp1 < f_length)
         {
-          sndbyte(current_file.readByte());
+          xb_if_sndbyte(current_file.readByte());
           i++;
           lp1++;
         }
@@ -1042,12 +1070,12 @@ static void dump_core(const char *f_name)
         // If less than 128 bytes, send 0x00 for remaining bytes
         while (i < 128)
         {
-          sndbyte(0x00);
+          xb_if_sndbyte(0x00);
           i++;
         }
         
         // Wait for instructions
-        br_chk = recbyte();
+        br_chk = xb_if_recbyte();
         
         // If BREAK (0xFF), set pointer to FILE END
         if (br_chk == 0xFF)
@@ -1073,19 +1101,19 @@ static void dump_core(const char *f_name)
       // Send exit code 0xFFFF to ADRS
       if (lp1 >= f_length)
       {
-        sndbyte(0xFF);
-        sndbyte(0xFF);
+        xb_if_sndbyte(0xFF);
+        xb_if_sndbyte(0xFF);
       }
       
       current_file.close();
 
       // Sending status code (OK)
-      sndbyte(0x00);
+      xb_if_sndbyte(0x00);
     }
     else
     {
       // Send status code (ERROR)
-      sndbyte(0xF1);
+      xb_if_sndbyte(0xF1);
       sdinit();
     }
   }
@@ -1106,7 +1134,7 @@ void f_dump(void)
   }
   else
   {
-    sndbyte(0xF1);
+    xb_if_sndbyte(0xF1);
     sdinit();
   }
 }
@@ -1121,7 +1149,7 @@ void f_dump_idx(void)
   }
   else
   {
-    sndbyte(0xF1);
+    xb_if_sndbyte(0xF1);
   }
 }
 
@@ -1131,7 +1159,7 @@ static void copy_core(const char *f_name)
 {
   {
     // Sending status code (OK)
-    sndbyte(0x00);
+    xb_if_sndbyte(0x00);
 
     // Get new filename
     char n_name[40];
@@ -1145,7 +1173,7 @@ static void copy_core(const char *f_name)
     if (!ibf_name_taken(n_name, nullptr))
     {
       // Sending status code (OK)
-      sndbyte(0x00);
+      xb_if_sndbyte(0x00);
       
       // Open source file for reading
       if (current_file.open(f_name, FILE_READ) >= 0)
@@ -1183,11 +1211,11 @@ static void copy_core(const char *f_name)
           if (write_ibf_name(new_name, n_name))
           {
             // Sending status code (OK)
-            sndbyte(0x00);
+            xb_if_sndbyte(0x00);
           }
           else
           {
-            sndbyte(0xF1);
+            xb_if_sndbyte(0xF1);
           }
         }
         else
@@ -1195,7 +1223,7 @@ static void copy_core(const char *f_name)
           _DEBUG("%s (%s) not writable\n", new_name, sharpToAsciiDbg(new_name));
 
           // Send status code (Error)
-          sndbyte(0xF1);
+          xb_if_sndbyte(0xF1);
           sdinit();
         }
       }
@@ -1204,7 +1232,7 @@ static void copy_core(const char *f_name)
         _DEBUG("%s not found\n", f_name);
 
         // Send status code (Error)
-        sndbyte(0xF3);
+        xb_if_sndbyte(0xF3);
         sdinit();
       }
     }
@@ -1213,7 +1241,7 @@ static void copy_core(const char *f_name)
       _DEBUG("%s (%s) already exists\n", new_name, sharpToAsciiDbg(new_name));
 
       // Send status code (Error - file already exists)
-      sndbyte(0xF1);
+      xb_if_sndbyte(0xF1);
       sdinit();
     }
   }
@@ -1234,7 +1262,7 @@ void f_copy(void)
   }
   else
   {
-    sndbyte(0xF1);
+    xb_if_sndbyte(0xF1);
     sdinit();
   }
 }
@@ -1249,7 +1277,7 @@ void f_copy_idx(void)
   }
   else
   {
-    sndbyte(0xF1);
+    xb_if_sndbyte(0xF1);
   }
 }
 
@@ -1286,7 +1314,7 @@ void mon_whead(void){
   // Open file for writing
   if (current_file.open(m_name_copy, FILE_WRITE) >= 0) {
     // Sending status code (OK)
-    sndbyte(0x00);
+    xb_if_sndbyte(0x00);
     
 
     // Information block write
@@ -1300,7 +1328,7 @@ void mon_whead(void){
         stillOpen = true;
   } else {
     // Send status code (ERROR)
-    sndbyte(0xF1);
+    xb_if_sndbyte(0xF1);
     sdinit();
   }
 }
@@ -1310,8 +1338,8 @@ void mon_wdata(void){
   UINT bw = 0;
   
   // Get file size
-  int f_length1 = recbyte();
-  int f_length2 = recbyte();
+  int f_length1 = xb_if_recbyte();
+  int f_length2 = xb_if_recbyte();
   
   // File size calculation
   unsigned int f_length = f_length1 + f_length2 * 256;
@@ -1320,7 +1348,7 @@ void mon_wdata(void){
   // Continue writing to the file mon_whead() left open
   if (stillOpen) {
     // Sending status code (OK)
-    sndbyte(0x00);
+    xb_if_sndbyte(0x00);
     
 
     // Actual data
@@ -1328,7 +1356,7 @@ void mon_wdata(void){
     while (lp1 < f_length){
       int i = 0;
       while (i < 256 && lp1 < f_length){
-        s_data[i] = recbyte();
+        s_data[i] = xb_if_recbyte();
 
         i++;
         lp1++;
@@ -1342,7 +1370,7 @@ void mon_wdata(void){
     current_file.close();
   } else {
     // Send status code (ERROR)
-    sndbyte(0xF1);
+    xb_if_sndbyte(0xF1);
   }
 }
 
@@ -1363,12 +1391,12 @@ void mon_lhead(void){
   // LOAD, which is how the old SD-filename wildcard search behaved.
   if (resolve_name(m_name, m_name_copy, sizeof(m_name_copy), true))
   {
-    sndbyte(0x00);  // Send OK
+    xb_if_sndbyte(0x00);  // Send OK
     _DEBUG("ok\n");
 
     // Open file for reading
     if (current_file.open(m_name_copy, FILE_READ) >= 0) {
-      sndbyte(0x00);  // Another OK
+      xb_if_sndbyte(0x00);  // Another OK
     _DEBUG("ok\n");
       
       // Read the 128-byte header
@@ -1391,23 +1419,23 @@ void mon_lhead(void){
 
       for (unsigned int lp1 = 0; lp1 < 128; lp1++){
       // _DEBUG("%02x ",header[lp1]);
-        sndbyte(header[lp1]);
+        xb_if_sndbyte(header[lp1]);
         }
 
-    sndbyte(0x00);  // Final OK
+    xb_if_sndbyte(0x00);  // Final OK
     _DEBUG("ok\n");
       // The file is left open here, but mon_ldata() does not read on from
       // this handle: it re-opens the path and seeks to m_lop each time.
     }
     else {
       // Send status code (ERROR)
-      sndbyte(0xFF);
+      xb_if_sndbyte(0xFF);
       sdinit();
     }
   }
   else {
     // Send status code (FILE NOT FOUND ERROR)
-    sndbyte(0xF1);
+    xb_if_sndbyte(0xF1);
     sdinit();
   }
 }
@@ -1424,7 +1452,7 @@ void mon_ldata(void){
   if (g_fatfs->exists(m_name_copy,&fno) == FR_OK)
 {
   // Error if the file does not exist (check if file is still open)
-  sndbyte(0x00);  // Send OK
+  xb_if_sndbyte(0x00);  // Send OK
      _DEBUG("ok\n");
  
 
@@ -1432,15 +1460,15 @@ void mon_ldata(void){
 
     if (current_file.open(m_name_copy, FILE_READ) >= 0) {
 
-    sndbyte(0x00);  // Another OK
+    xb_if_sndbyte(0x00);  // Another OK
     _DEBUG("ok\n");
     
     // Seek to current position
     current_file.seek(m_lop);
     
     // Get read size
-    int f_length2 = recbyte();
-    int f_length1 = recbyte();
+    int f_length2 = xb_if_recbyte();
+    int f_length1 = xb_if_recbyte();
     unsigned int f_length = f_length1 * 256 + f_length2;
     _DEBUG("l %u\n", f_length);
     
@@ -1449,23 +1477,23 @@ void mon_ldata(void){
     for (unsigned int lp1 = 0; lp1 < f_length; lp1++){
       
       uint8_t i_data = current_file.readByte();
-      sndbyte(i_data);
+      xb_if_sndbyte(i_data);
     }
     
     // Update read position
     m_lop = m_lop + f_length;
-    sndbyte(0x00);  // Final OK
+    xb_if_sndbyte(0x00);  // Final OK
     _DEBUG("ok\n");
   }
   else {
     // Send status code (ERROR)
-    sndbyte(0xFF);
+    xb_if_sndbyte(0xFF);
   }
 }
 else
 {
   //Send status code (FILE NOT FIND ERROR)
-    sndbyte(0xF1);
+    xb_if_sndbyte(0xF1);
 }
 }
 
@@ -1479,31 +1507,31 @@ void boot(void){
   if (g_fatfs->exists(m_name,&fno) == FR_OK)
 
   {
-    sndbyte(0x00);  // Send OK
+    xb_if_sndbyte(0x00);  // Send OK
 //Open F
     if (current_file.open(m_name, FILE_READ) >= 0) {
-      sndbyte(0x00);
+      xb_if_sndbyte(0x00);
 // Sending file size
       unsigned long f_length = current_file.size();
       unsigned int f_len1 = f_length / 256;
       unsigned int f_len2 = f_length % 256;
-      sndbyte(f_len2);
-      sndbyte(f_len1);
+      xb_if_sndbyte(f_len2);
+      xb_if_sndbyte(f_len1);
 
 // Sending actual data
       for (unsigned long lp1 = 1;lp1 <= f_length;lp1++){
          byte i_data = current_file.readByte();
-         sndbyte(i_data);
+         xb_if_sndbyte(i_data);
       }
     }
     else {
 //Send status code (ERROR)
-      sndbyte(0xFF);
+      xb_if_sndbyte(0xFF);
     }
   }  
   else {
 //Send status code (FILE NOT FIND ERROR)
-    sndbyte(0xF1);
+    xb_if_sndbyte(0xF1);
   }
 }
 
@@ -1523,7 +1551,7 @@ void mzcmd_commandwait()
 {
   // Waiting for command acquisition
   _DEBUG("\ncmd: ");
-  byte cmd = recbyte(); // waits for command byte
+  byte cmd = xb_if_recbyte(); // waits for command byte
   _DEBUG("0x%02X\n",cmd);
   if (sd_missing == false)
   {
@@ -1533,14 +1561,14 @@ void mzcmd_commandwait()
     case SAVE:
       println("SAVE START");
       // Sending status code (OK)
-      sndbyte(0x00);
+      xb_if_sndbyte(0x00);
       f_save();
       break;
       // Load from SD card
     case LOAD:
       println("LOAD START");
       // Sending status code (OK)
-      sndbyte(0x00);
+      xb_if_sndbyte(0x00);
       f_load();
       // f_testload();
       break;
@@ -1548,14 +1576,14 @@ void mzcmd_commandwait()
     case ASTART:
       println("ASTART START");
       // Sending status code (OK)
-      sndbyte(0x00);
+      xb_if_sndbyte(0x00);
       astart();
       break;
       // Output file list 
     case FILELIST:
       println("FILE LIST START");
       // Sending status code (OK)
-      sndbyte(0x00);
+      xb_if_sndbyte(0x00);
       sdinit();
 
       dirlist();
@@ -1564,63 +1592,63 @@ void mzcmd_commandwait()
     case FILEDEL:
       println("FILE Delete START");
       // Sending status code (OK)
-      sndbyte(0x00);
+      xb_if_sndbyte(0x00);
       f_del();
       break;
       // Rename files
     case FILEREN:
       println("FILE Rename START");
       // Sending status code (OK)
-      sndbyte(0x00);
+      xb_if_sndbyte(0x00);
       f_ren();
       break;
     case FILEDUMP:
       // File dump 
       println("FILE Dump START");
       // Sending status code (OK)
-      sndbyte(0x00);
+      xb_if_sndbyte(0x00);
       f_dump();
       break;
     case FILECOPY:
       // File copy 
       println("FILE Copy START");
       // Sending status code (OK)
-      sndbyte(0x00);
+      xb_if_sndbyte(0x00);
       f_copy();
       break;
     case MONITOR_WHEAD:
       // 91h for 0436H MONITOR Light Information Alternative Processing
       println("0436H whead START");
       // Sending status code (OK)
-      sndbyte(0x00);
+      xb_if_sndbyte(0x00);
       mon_whead();
       break;
       // 92h 0475H MONITOR Write Data Replacement Processing
     case MONITOR_WDATA:
       println("0475H wdata START");
       // Sending status code (OK)
-      sndbyte(0x00);
+      xb_if_sndbyte(0x00);
       mon_wdata();
       break;
       // 93h 04D8H MONITOR Read Information Alternative Processing
     case MONITOR_LHEAD:
       println("04D8H lhead START");
       // Sending status code (OK)
-      sndbyte(0x00);
+      xb_if_sndbyte(0x00);
       mon_lhead();
       break;
       // 94h 04F8H MONITOR read data substitution process
     case MONITOR_LDATA:
       println("04F8H ldata START");
       // Sending status code (OK)
-      sndbyte(0x00);
+      xb_if_sndbyte(0x00);
       mon_ldata();
       break;
       // Boot load (for MZ-2000_SD only)
     case BOOTLOAD:
       println("BOOT LOAD START");
       // Sending status code (OK)
-      sndbyte(0x00);
+      xb_if_sndbyte(0x00);
       boot();
       break;
     case FILECOUNT:
@@ -1631,24 +1659,24 @@ void mzcmd_commandwait()
       // the one exchange that intermittently delivered a wrong count.
       establishFileList(ROOT_DIR);
       // Sending status code (OK)
-      sndbyte(0x00);
-      sndbyte(getFileCount()); // single byte - count is clamped to 255
+      xb_if_sndbyte(0x00);
+      xb_if_sndbyte(getFileCount()); // single byte - count is clamped to 255
       break;
     case FILEINFO:
       println("FILE INFO START");
       // Sending status code (OK)
-      sndbyte(0x00);
+      xb_if_sndbyte(0x00);
       {
-        int index = recbyte();
+        int index = xb_if_recbyte();
         sendFileName(index); // send filename for the given index
       }
       break;
     case FILELOAD:
       println("FILE LOAD START");
       // Sending status code (OK)
-      sndbyte(0x00);
+      xb_if_sndbyte(0x00);
       {
-        int index = recbyte();
+        int index = xb_if_recbyte();
         sendFileData(index); // load file for the given index
       }
       break;
@@ -1656,40 +1684,40 @@ void mzcmd_commandwait()
       // name-based commands once the index has been received.
     case FILEDEL_IDX:
       println("FILE Delete (index) START");
-      sndbyte(0x00);
+      xb_if_sndbyte(0x00);
       f_del_idx();
       break;
     case FILEREN_IDX:
       println("FILE Rename (index) START");
-      sndbyte(0x00);
+      xb_if_sndbyte(0x00);
       f_ren_idx();
       break;
     case FILEDUMP_IDX:
       println("FILE Dump (index) START");
-      sndbyte(0x00);
+      xb_if_sndbyte(0x00);
       f_dump_idx();
       break;
     case FILECOPY_IDX:
       println("FILE Copy (index) START");
-      sndbyte(0x00);
+      xb_if_sndbyte(0x00);
       f_copy_idx();
       break;
     case ASTART_IDX:
       println("ASTART (index) START");
-      sndbyte(0x00);
+      xb_if_sndbyte(0x00);
       astart_idx();
       break;
     default:
       _DEBUG("unrecognised 0x%02X\n",cmd);
   
       // Send status code (CMD ERROR)
-      sndbyte(0xF4);
+      xb_if_sndbyte(0xF4);
     }
   }
   else
   {
     // Send status code (ERROR)
-    sndbyte(0xF0);
+    xb_if_sndbyte(0xF0);
     sdinit();
   }
 }
@@ -1731,6 +1759,6 @@ void SharpMZ_initialise()
 
     // z80 empties first, then expects pico to empty - this means the
     // ROM is ready to be read by the Z80 and the SD card interface is ready to be used
-    wait_z80_mailbox_empty();
+    xb_if_comms_init();
 
 }

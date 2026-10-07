@@ -548,7 +548,7 @@ static void eb_setup_dma_write(void)
 
 // MAILBOXES
 
-void wait_z80_mailbox_empty()
+void xb_if_comms_init()
 {
     // Mirror of the Z80's COMMS_INIT (FD_rom.s): the Z80 clears Z80_TO_PICO_FLAG
     // and then waits for PICO_TO_Z80_FLAG to clear. Wait for its side to be
@@ -599,7 +599,7 @@ void eb_init()
 // XB_IF STARTUP
 // ============================================================================
 
-void start_xb_interface()
+void xb_if_start()
 {
     eb_set_perm(0x0000, EB_PERM_NONE, 0x10000);
 
@@ -642,7 +642,7 @@ static void eb_stall_report(const char *where, uint16_t flag_addr, uint16_t data
            (z_captured != z_target) ? "  <-- MISMATCH" : "");
 }
 
-void sndbyte_z80(uint8_t odata)
+void xb_if_sndbyte(uint8_t odata)
 {
     // DO NOT PUT DEBUG OR DELAYS IN HERE AS THE Z80 WILL LOOP A LOT AND THEN GET STUCK
     // hold here while mailbox is full
@@ -665,7 +665,7 @@ void sndbyte_z80(uint8_t odata)
 }
 
 
-uint8_t recbyte_z80()
+uint8_t xb_if_recbyte()
 {
     // DO NOT PUT DEBUG OR DELAYS IN HERE AS THE Z80 WILL LOOP A LOT AND THEN GET STUCK
 
@@ -691,14 +691,3 @@ uint8_t recbyte_z80()
     return idata;
 }
  
-void sndbyte(uint8_t response)
-{
-    sndbyte_z80(response); 
-}
-
-uint8_t recbyte()
-{
-    return recbyte_z80();
-}
-
-
