@@ -1550,23 +1550,23 @@ void mzcmd_init()
 void mzcmd_commandwait()
 {
   // Waiting for command acquisition
-  _DEBUG("\ncmd: ");
+  // _DEBUG("\ncmd: ");
   byte cmd = xb_if_recbyte(); // waits for command byte
-  _DEBUG("0x%02X\n",cmd);
+  // _DEBUG("0x%02X\n",cmd);
   if (sd_missing == false)
   {
     switch (cmd)
     {
       // Save to SD card
     case SAVE:
-      println("SAVE START");
+      println("SAVE FILE");
       // Sending status code (OK)
       xb_if_sndbyte(0x00);
       f_save();
       break;
       // Load from SD card
     case LOAD:
-      println("LOAD START");
+      println("LOAD FILE");
       // Sending status code (OK)
       xb_if_sndbyte(0x00);
       f_load();
@@ -1574,14 +1574,14 @@ void mzcmd_commandwait()
       break;
       // Copy the specified file over 0000.mzf
     case ASTART:
-      println("ASTART START");
+      println("CHANGE BOOT FILE");
       // Sending status code (OK)
       xb_if_sndbyte(0x00);
       astart();
       break;
       // Output file list 
     case FILELIST:
-      println("FILE LIST START");
+      println("LIST FILES");
       // Sending status code (OK)
       xb_if_sndbyte(0x00);
       sdinit();
@@ -1590,69 +1590,69 @@ void mzcmd_commandwait()
       break;
       // Delete file
     case FILEDEL:
-      println("FILE Delete START");
+      println("DELETE FILE");
       // Sending status code (OK)
       xb_if_sndbyte(0x00);
       f_del();
       break;
       // Rename files
     case FILEREN:
-      println("FILE Rename START");
+      println("RENAME FILE");
       // Sending status code (OK)
       xb_if_sndbyte(0x00);
       f_ren();
       break;
     case FILEDUMP:
       // File dump 
-      println("FILE Dump START");
+      println("DUMP FILE");
       // Sending status code (OK)
       xb_if_sndbyte(0x00);
       f_dump();
       break;
     case FILECOPY:
       // File copy 
-      println("FILE Copy START");
+      println("COPY FILE");
       // Sending status code (OK)
       xb_if_sndbyte(0x00);
       f_copy();
       break;
     case MONITOR_WHEAD:
       // 91h for 0436H MONITOR Light Information Alternative Processing
-      println("0436H whead START");
+      println("MONITOR WRITE HEADER");
       // Sending status code (OK)
       xb_if_sndbyte(0x00);
       mon_whead();
       break;
       // 92h 0475H MONITOR Write Data Replacement Processing
     case MONITOR_WDATA:
-      println("0475H wdata START");
+      println("MONITOR WRITE DATA");
       // Sending status code (OK)
       xb_if_sndbyte(0x00);
       mon_wdata();
       break;
       // 93h 04D8H MONITOR Read Information Alternative Processing
     case MONITOR_LHEAD:
-      println("04D8H lhead START");
+      println("MONITOR READ HEADER");
       // Sending status code (OK)
       xb_if_sndbyte(0x00);
       mon_lhead();
       break;
       // 94h 04F8H MONITOR read data substitution process
     case MONITOR_LDATA:
-      println("04F8H ldata START");
+      println("MONITOR READ DATA");
       // Sending status code (OK)
       xb_if_sndbyte(0x00);
       mon_ldata();
       break;
       // Boot load (for MZ-2000_SD only)
     case BOOTLOAD:
-      println("BOOT LOAD START");
+      println("LOAD BOOT FILE");
       // Sending status code (OK)
       xb_if_sndbyte(0x00);
       boot();
       break;
     case FILECOUNT:
-      println("FILE COUNT START");
+      println("COUNT FILES");
       // Scan first, then answer: the status and the count go out back to
       // back like every other exchange. Sending the status before the scan
       // left the Z80 polling an idle mailbox for the whole scan and it was
@@ -1663,7 +1663,7 @@ void mzcmd_commandwait()
       xb_if_sndbyte(getFileCount()); // single byte - count is clamped to 255
       break;
     case FILEINFO:
-      println("FILE INFO START");
+      println("FILE INFO");
       // Sending status code (OK)
       xb_if_sndbyte(0x00);
       {
@@ -1672,7 +1672,7 @@ void mzcmd_commandwait()
       }
       break;
     case FILELOAD:
-      println("FILE LOAD START");
+      println("LOAD FILE (index)");
       // Sending status code (OK)
       xb_if_sndbyte(0x00);
       {
@@ -1683,27 +1683,27 @@ void mzcmd_commandwait()
       // Index-based versions of the file operations. Same exchange as the
       // name-based commands once the index has been received.
     case FILEDEL_IDX:
-      println("FILE Delete (index) START");
+      println("DELETE FILE (index)");
       xb_if_sndbyte(0x00);
       f_del_idx();
       break;
     case FILEREN_IDX:
-      println("FILE Rename (index) START");
+      println("RENAME FILE (index)");
       xb_if_sndbyte(0x00);
       f_ren_idx();
       break;
     case FILEDUMP_IDX:
-      println("FILE Dump (index) START");
+      println("DUMP FILE (index)");
       xb_if_sndbyte(0x00);
       f_dump_idx();
       break;
     case FILECOPY_IDX:
-      println("FILE Copy (index) START");
+      println("COPY FILE (index)");
       xb_if_sndbyte(0x00);
       f_copy_idx();
       break;
     case ASTART_IDX:
-      println("ASTART (index) START");
+      println("CHANGE BOOT FILE (index)");
       xb_if_sndbyte(0x00);
       astart_idx();
       break;
