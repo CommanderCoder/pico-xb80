@@ -67,8 +67,11 @@ void list_files_local(const char* extension, const char* rootdir)
 struct FileEntry {
   FILINFO fno;        // FATFS file info structure - the SD card filename
   char rawname[IBF_NAME_MAX + 1];     // IBF name exactly as the header holds it
-  char displayname[IBF_NAME_MAX + 1]; // same, tagged <1 <2 ... if it is shared
+  char displayname[IBF_NAME_MAX + 1]; // same, tagged ;1 ;2 ... if it is shared
   uint8_t attr;       // MZF type byte (header offset 0)
+  uint16_t size;      // file size, load and exec addresses (offsets 0x12,
+  uint16_t load;      // 0x14 and 0x16) - only for the USB listing; 0 if the
+  uint16_t exec;      // header could not be read
 };
 
 // 255 not 256 because FileCount is a count, and not an index, so the maximum index is 254, which is 255 entries in total.
@@ -107,25 +110,40 @@ uint8_t getFileAttr(uint8_t index){
   return FileList[index].attr;
 }
 
-// Sharp ASCII -> plain ASCII for the lower case letters. The MZ-80K keeps its
-// lower case at 0x92-0xBD in an order of its own, so a header name typed in
-// lower case on the machine is unreadable if those bytes are passed through
-// or blanked. Anything not in this table and outside printable ASCII is
-// shown as '.'.
+// The MZ-80K keeps its lower case at 0x92-0xBD in an order of its own, not at
+// ASCII's 0x61-0x7A. Upper case, digits and the usual punctuation share their
+// ASCII codes.
+static const struct { unsigned char sharp; char ascii; } sharp_lower[] = {
+  {146, 'e'}, {150, 't'}, {151, 'g'}, {152, 'h'}, {154, 'b'}, {155, 'x'}, {156, 'd'},
+  {157, 'r'}, {158, 'p'}, {159, 'c'}, {160, 'q'}, {161, 'a'}, {162, 'z'}, {163, 'w'},
+  {164, 's'}, {165, 'u'}, {166, 'i'}, {169, 'k'}, {170, 'f'}, {171, 'v'}, {175, 'j'},
+  {176, 'n'}, {179, 'm'}, {183, 'o'}, {184, 'l'}, {189, 'y'},
+};
+
+// Sharp ASCII -> plain ASCII for the lower case letters, so a header name
+// typed in lower case on the machine is readable here. Anything not in the
+// table and outside printable ASCII is shown as '.'.
 char sharpToAscii(unsigned char c)
 {
-  static const struct { unsigned char sharp; char ascii; } lower[] = {
-    {146, 'e'}, {150, 't'}, {151, 'g'}, {152, 'h'}, {154, 'b'}, {155, 'x'}, {156, 'd'},
-    {157, 'r'}, {158, 'p'}, {159, 'c'}, {160, 'q'}, {161, 'a'}, {162, 'z'}, {163, 'w'},
-    {164, 's'}, {165, 'u'}, {166, 'i'}, {169, 'k'}, {170, 'f'}, {171, 'v'}, {175, 'j'},
-    {176, 'n'}, {179, 'm'}, {183, 'o'}, {184, 'l'}, {189, 'y'},
-  };
-
   if (c >= 32 && c <= 126) return (char)c;
-  for (size_t i = 0; i < sizeof(lower) / sizeof(lower[0]); i++) {
-    if (lower[i].sharp == c) return lower[i].ascii;
+  for (size_t i = 0; i < sizeof(sharp_lower) / sizeof(sharp_lower[0]); i++) {
+    if (sharp_lower[i].sharp == c) return sharp_lower[i].ascii;
   }
   return '.';
+}
+
+// Plain ASCII -> Sharp ASCII, the reverse of sharpToAscii() for anything sent
+// to the Z80 for display. Names are held here in plain ASCII, and sent as-is
+// their lower case shows on the MZ-80K as the wrong characters. Everything
+// other than a-z passes through unchanged.
+unsigned char asciiToSharp(char c)
+{
+  if (c >= 'a' && c <= 'z') {
+    for (size_t i = 0; i < sizeof(sharp_lower) / sizeof(sharp_lower[0]); i++) {
+      if (sharp_lower[i].ascii == c) return sharp_lower[i].sharp;
+    }
+  }
+  return (unsigned char)c;
 }
 
 // Copy of a name with every byte put through sharpToAscii(), for debug
@@ -175,18 +193,32 @@ static bool parseHeaderInfo(const uint8_t* hdr, uint8_t* attr, char* ibf, size_t
 
 
 
-// Read the MZF header of the entry f_readdir() just returned from dir.
+// Read the MZF header of the entry f_readdir() just returned from rootdir.
 //  - this can be slow -
 // Returns false if the file is too short or unreadable to carry a header.
-static bool readHeaderInfo(DIR* dir, const FILINFO* fno, uint8_t* attr, char* ibf, size_t ibf_len)
+//
+// The file is opened by its full path: fno->fname is relative to the
+// directory being listed, and nothing changes FatFs's current directory, so
+// a bare name was looked up in "/" and every open failed. Every entry then
+// listed with type 0 (no [B] marker, and the menu's T filter let everything
+// through) under its SD filename instead of the name in its header.
+// MZF header bytes read during a scan: type, name, then size, load and exec
+#define MZF_SCAN_BYTES 0x18
+
+static bool readHeaderInfo(const char* rootdir, const FILINFO* fno, struct FileEntry* entry)
 {
+  char path[FF_MAX_LFN + 16];
+  size_t dlen = strlen(rootdir);
+  snprintf(path, sizeof(path), "%s%s%s", rootdir,
+           (dlen && rootdir[dlen - 1] == '/') ? "" : "/", fno->fname);
+
   FIL fp;
-  FRESULT res = f_open(&fp, fno->fname, FA_READ);
+  FRESULT res = f_open(&fp, path, FA_READ);
   if (res != FR_OK) {
     return false;
   }
 
-  uint8_t hdr[IBF_NAME_OFFSET + IBF_NAME_MAX];
+  uint8_t hdr[MZF_SCAN_BYTES];
   UINT br = 0;
   FRESULT res2 = f_read(&fp, hdr, sizeof(hdr), &br);
   f_close(&fp);
@@ -195,15 +227,20 @@ static bool readHeaderInfo(DIR* dir, const FILINFO* fno, uint8_t* attr, char* ib
     return false;
   }
 
-  return parseHeaderInfo(hdr, attr, ibf, ibf_len);
+  entry->size = (uint16_t)(hdr[0x12] | (hdr[0x13] << 8));
+  entry->load = (uint16_t)(hdr[0x14] | (hdr[0x15] << 8));
+  entry->exec = (uint16_t)(hdr[0x16] | (hdr[0x17] << 8));
+  return parseHeaderInfo(hdr, &entry->attr, entry->rawname, sizeof(entry->rawname));
 }
 
 
-// Append "<n" to a name, overwriting its tail if there is no room to grow.
+// Append ";n" to a name, overwriting its tail if there is no room to grow.
+// ";" rather than anything fancier because it is a single unshifted key on
+// the MZ-80K, so a tagged name is easy to type after LOAD.
 static void tagName(char* name, size_t name_size, unsigned seq)
 {
   char suffix[8];
-  int slen = snprintf(suffix, sizeof(suffix), "<%u", seq);
+  int slen = snprintf(suffix, sizeof(suffix), ";%u", seq);
   if (slen <= 0 || (size_t)slen >= name_size) return;
 
   const size_t room = name_size - 1;      // characters the buffer can hold
@@ -216,7 +253,7 @@ static void tagName(char* name, size_t name_size, unsigned seq)
 
 // IBF names are not unique - a patched copy normally keeps the header of the
 // original it was built from, so two files happily claim the same name. Tag
-// every member of such a group <1, <2, <3 ... so each can be picked out of the
+// every member of such a group ;1, ;2, ;3 ... so each can be picked out of the
 // listing and referenced on its own.
 //
 // Only this scanned listing is tagged. The files on the card are not touched,
@@ -276,12 +313,12 @@ void establishFileList(const char* rootdir)
         struct FileEntry* entry = &FileList[FileCount];
         entry->fno = fno;
         entry->attr = 0;
+        entry->size = entry->load = entry->exec = 0;
         entry->rawname[0] = '\0';
 
         // The name to list is the IBF name inside the header, not the SD
         // card filename, so read it back out of the file itself.
-        if (!readHeaderInfo(&dir, &fno, &entry->attr,
-                            entry->rawname, sizeof(entry->rawname)))
+        if (!readHeaderInfo(rootdir, &fno, entry))
         {
             // No usable header - fall back to the SD name minus ".mzf" so the
             // file is still reachable rather than being listed as blank.
@@ -307,12 +344,31 @@ void establishFileList(const char* rootdir)
   // NOTE - FileCount is clamped to 255, so if there are more than 255 files, only the first 255 will be stored in FileList.
 
 
-  // dump the file list for debugging
-  _DEBUG("FileCount: %d\n", FileCount);
+  // Dump the file list in the same layout as sharp-mz80k/tools/mz_tape_info.py,
+  // with the name as listed to the Z80 (;n tags included). The (cas)/(FD)
+  // patch status is left out: it needs every file read in full, and this
+  // scan runs while the Z80 waits.
+  _DEBUG("%s: %d file(s)\n", rootdir, FileCount);
+  _DEBUG("%-18s %-14s %7s %7s %7s  %s\n", "Header name", "Type", "Length", "Load", "Exec", "File");
+  _DEBUG("----------------------------------------------------------------------------------\n");
   for (uint8_t i = 0; i < FileCount; i++)
   {
-    // rawname is already plain ASCII (see parseHeaderInfo)
-    _DEBUG("File %d: %s\n", i, FileList[i].rawname);
+    const struct FileEntry* e = &FileList[i];
+    char type[8];
+    switch (e->attr) {
+      case 0x01: strcpy(type, "MCode");  break;
+      case 0x02: strcpy(type, "BASIC");  break;
+      case 0x03: strcpy(type, "NumArr"); break;
+      case 0x04: strcpy(type, "StrArr"); break;
+      case 0x05: strcpy(type, "BData");  break;
+      case 0x06: strcpy(type, "700BC");  break;
+      case 0x07: strcpy(type, "700TXT"); break;
+      case 0x11: strcpy(type, "700TW");  break;
+      default:   snprintf(type, sizeof(type), "0x%02X", e->attr); break;
+    }
+    // displayname is already plain ASCII (see parseHeaderInfo)
+    _DEBUG("%-18s %-14s %7u  0x%04X  0x%04X  %s\n", e->displayname, type,
+           (unsigned)e->size, (unsigned)e->load, (unsigned)e->exec, e->fno.fname);
   }
 }
 

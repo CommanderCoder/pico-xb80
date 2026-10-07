@@ -283,6 +283,9 @@ overwrites the tail when the name is already too long to grow:
 | `EXTENDED-SP5025-BASIC-80K-FD.mzf` | `*EXTENDED BASIC<1` |
 | `EXTENDED-SP5025-BASIC-80K.mzf` | `*EXTENDED BASIC<2` |
 
+Later the tag changed from `<` to `;` (`BASIC SP-5025;1`): `;` is a single key on the
+MZ-80K keyboard, so a tagged name is easy to type after `LOAD`.
+
 **Only the scanned listing is tagged — no file on the card is modified.** `FileEntry`
 keeps both forms: `rawname` is exactly what the header says, `displayname` carries the
 tag. They are used differently:

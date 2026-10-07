@@ -110,9 +110,10 @@ DG_SP           EQU 0CB4AH  ; Stack pointer to unwind to on a timeout
 ; Constants
 ROWS_PER_PAGE   EQU 16      ; Files displayed per page
 NAME_FIELD      EQU 18      ; Bytes per cached name: 17 characters plus a CR.
-                            ; Wide enough for a full IBF name, so the <n tag
+                            ; Wide enough for a full IBF name, so the ;n tag
                             ; the PICO adds to a shared name stays visible.
 NAME_CHARS      EQU 17      ; Characters copied into a field
+TAG_COL         EQU 19      ; Column of the [B] tag, clear of the longest name
 ROW_START       EQU 2       ; First screen row for file list
 MSG_ROW         EQU 23      ; Screen row used for prompts and results
 CLS_CHAR        EQU 16H     ; Character to clear screen and home cursor
@@ -1102,12 +1103,34 @@ TT1:
 ; ============================================================================
 ; UPCASE - Fold a lower case letter in A to upper case
 ; ============================================================================
+; Takes ASCII a-z and also the MZ-80K's own lower case (0x92-0xBD, in the
+; order of SHARP_LC), which is how names typed in lower case arrive from the
+; PICO. Anything else is returned unchanged. Preserves BC, DE, HL.
+; ============================================================================
 UPCASE:
         CP   'a'
         RET  C
         CP   'z'+1
-        RET  NC
+        JR   NC, UC_SHARP
         SUB  20H
+        RET
+UC_SHARP:
+        PUSH BC
+        PUSH HL
+        LD   HL, SHARP_LC
+        LD   BC, 1A00H + 'A'    ; B = 26 letters, C = 'A'
+UC_LP:
+        CP   (HL)
+        JR   Z, UC_HIT
+        INC  HL
+        INC  C
+        DJNZ UC_LP
+        JR   UC_OUT             ; Not a lower case letter
+UC_HIT:
+        LD   A, C
+UC_OUT:
+        POP  HL
+        POP  BC
         RET
 
 ; ============================================================================
@@ -1509,6 +1532,7 @@ DRAW_ROW:
         LD   D, B
         LD   E, 1
         CALL PRINT_STR
+        CALL DRAW_TAG
 
         DEC  C
         RET  Z
@@ -1517,6 +1541,28 @@ DRAW_ROW:
         LD   DE, NAME_FIELD     ; Advance to the next name field
         ADD  HL, DE
         JR   DRAW_ROW
+
+; [B] after a BASIC program on screen row B. Preserves BC, DE, HL.
+DRAW_TAG:
+        PUSH DE
+        PUSH HL
+        LD   A, B
+        SUB  ROW_START
+        LD   E, A
+        LD   D, 0
+        LD   HL, ATTR_BUFFER    ; Type byte cached for this row
+        ADD  HL, DE
+        LD   A, (HL)
+        CP   ATTR_BASIC
+        JR   NZ, DT_DONE
+        LD   D, B
+        LD   E, TAG_COL
+        LD   HL, BASIC_TAG
+        CALL PRINT_STR
+DT_DONE:
+        POP  HL
+        POP  DE
+        RET
 
 DRAW_MARKER:
         PUSH AF
@@ -2467,6 +2513,14 @@ HDRC1:
 
 TITLE_MSG:
         DB 'MZ80K BROWSER', 0DH
+
+BASIC_TAG:
+        DB '[B]', 0DH
+
+; Sharp ASCII codes of lower case a to z (see asciiToSharp() in pico-xb80.cpp)
+SHARP_LC:
+        DB 0A1H, 09AH, 09FH, 09CH, 092H, 0AAH, 097H, 098H, 0A6H, 0AFH, 0A9H, 0B8H, 0B3H
+        DB 0B0H, 0B7H, 09EH, 0A0H, 09DH, 0A4H, 096H, 0A5H, 0ABH, 0A3H, 09BH, 0BDH, 0A2H
 
 FOOTER_MSG:
         DB 'H=HELP  X=RUN  ',05EH,'BREAK=EXIT', 0DH

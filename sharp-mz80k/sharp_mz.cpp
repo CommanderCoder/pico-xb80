@@ -378,7 +378,7 @@ static bool resolve_name(const char *name, char *path, size_t path_len,
   const uint8_t count = getFileCount();
   const size_t want = strlen(name);
 
-  // 1. exact listed name, which carries the <n tag when a name is shared and
+  // 1. exact listed name, which carries the ;n tag when a name is shared and
   //    so is the only way to single out one file of a duplicate group
   for (uint8_t i = 0; i < count; i++)
   {
@@ -444,7 +444,7 @@ static bool ibf_name_taken(const char *name, const char *except_path)
     addrootdir(path, getFileName(i), sizeof(path));
     if (except_path != nullptr && strcasecmp(path, except_path) == 0) continue;
 
-    // The header name, not the listed one - a <n tag is only a label this
+    // The header name, not the listed one - a ;n tag is only a label this
     // scan added, so it must not make a name look free or taken.
     if (strcasecmp(getRawName(i), name) == 0) return true;
 
@@ -808,11 +808,12 @@ void sendFileName(const uint8_t index)
   xb_if_sndbyte(getFileAttr(index));
 
   // send up to 32 characters of the IBF name, including null terminator if present
-  // terminate at 0
+  // terminate at 0. The name is held in plain ASCII, so it goes back into
+  // Sharp ASCII for the MZ-80K to show its lower case correctly.
   const char* name = getDisplayName(index);
   for (int i = 0; i < 32; i++) {
     char c = name[i];
-    xb_if_sndbyte(c);
+    xb_if_sndbyte(asciiToSharp(c));
     if (c == '\0') break; // stop sending if we hit the null terminator
   }
 }
@@ -1412,7 +1413,7 @@ void mon_lhead(void){
       // BASIC checks the name in the returned header against the one it
       // asked for and, on any difference, calls LHEAD again - the tape
       // "skip to the next file" loop. So a name that only matched as an
-      // abbreviation, by SD filename, or with a <n tag would never load.
+      // abbreviation, by SD filename, or with a ;n tag would never load.
       // Put the requested name into the header so that check passes.
       if (m_name[0] != '\0') {
         memset(header + 1, 0x0D, 17);
@@ -1731,20 +1732,22 @@ void mzcmd_commandwait()
       xb_if_sndbyte(getFileCount()); // single byte - count is clamped to 255
       break;
     case FILEINFO:
-      println("FILE INFO");
+      printf("FILE INFO");
       // Sending status code (OK)
       xb_if_sndbyte(0x00);
       {
         int index = xb_if_recbyte();
+        printf(" (%d)\n", index);
         sendFileName(index); // send filename for the given index
       }
       break;
     case FILELOAD:
-      println("LOAD FILE (index)");
+      printf("LOAD FILE");
       // Sending status code (OK)
       xb_if_sndbyte(0x00);
       {
         int index = xb_if_recbyte();
+        printf(" (%d)\n", index);
         sendFileData(index); // load file for the given index
       }
       break;

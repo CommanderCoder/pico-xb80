@@ -14,6 +14,8 @@ Boot a File Menu which lists all files on the SD card.
 
 # File Menu
 
+The menu lists each file under its [IBF filename](#ibf-filename). BASIC programs are marked `[B]` after their name.
+
 ## Help
 
 > H
@@ -98,11 +100,11 @@ The File Menu lists IBF filenames, and every command that takes a filename match
 
 Nothing stops two files having the same IBF filename, and it happens easily: a patched copy of a program usually keeps the header of the original it was made from.
 
-Where several files share an IBF filename, the listing tags each one `<1`, `<2`, `<3` and so on, in the order they are found on the card:
+Where several files share an IBF filename, the listing tags each one `;1`, `;2`, `;3` and so on, in the order they are found on the card:
 
 ```
-BASIC SP-5025<1
-BASIC SP-5025<2
+BASIC SP-5025;1
+BASIC SP-5025;2
 ```
 
 The tag is added to the end of the name, or replaces the last few characters when the name is already too long to grow.
