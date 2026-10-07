@@ -30,6 +30,9 @@ include(pico_sdk_import.cmake)
 
 project(pico-xb80 C CXX ASM)
 
+# FatFs (ChaN) as bundled with the Pico SDK via TinyUSB
+set(FATFS_DIR ${PICO_SDK_PATH}/lib/tinyusb/lib/fatfs/source)
+
 # Build the helper utility used to convert raw binary data into MZF format.
 # This must use the host compiler instead of the Pico ARM toolchain so it
 # produces a native local executable rather than a Pico ELF.
@@ -52,8 +55,8 @@ pico_sdk_init()
 add_executable(pico-xb80 
     pico-xb80.cpp
     xb_interface/xb_if.c 
-    fatfs/ff.c
-    fatfs/ffunicode.c
+    ${FATFS_DIR}/ff.c
+    ${FATFS_DIR}/ffunicode.c
     sdcard/sd_card.cpp
     sharp-mz80k/sharp_mz.cpp
 )
@@ -104,7 +107,7 @@ target_link_libraries(pico-xb80
 target_include_directories(pico-xb80 PRIVATE
         ${CMAKE_CURRENT_LIST_DIR}
         ${CMAKE_CURRENT_LIST_DIR}/sdcard
-        ${CMAKE_CURRENT_LIST_DIR}/fatfs
+        ${FATFS_DIR}
 )
 
 pico_add_extra_outputs(pico-xb80)

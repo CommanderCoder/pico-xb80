@@ -4,7 +4,7 @@
 // to the author, Andrew Hague (Commander Coder).
 
 #include "sharp_mz.h"
-#include "fatfs/ff.h"
+#include "ff.h"
 #include "fatfs_interface.h"
 #include "xb_interface/xb_if.h"
 #include "FD_rom.h"

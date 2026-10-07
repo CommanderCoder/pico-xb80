@@ -168,27 +168,32 @@ static bool parseHeaderInfo(const uint8_t* hdr, uint8_t* attr, char* ibf, size_t
   return n > 0;
 }
 
+
+
+
 // Read the MZF header of the entry f_readdir() just returned from dir.
-//
-// This deliberately does not f_open() the file. f_open() walks the directory
-// from the start to find the name, and with a couple of hundred long names
-// that is ~30 sectors per open on a bit-banged SD card - the listing became
-// quadratic and took the best part of a minute, which looked like a hang.
-// f_readhead() (a local extension to FatFs) goes straight to the file's first
-// sector, so the whole scan costs one read per file.
+//  - this can be slow -
 // Returns false if the file is too short or unreadable to carry a header.
 static bool readHeaderInfo(DIR* dir, const FILINFO* fno, uint8_t* attr, char* ibf, size_t ibf_len)
 {
-  static uint8_t sector[FF_MAX_SS];
+  FIL fp;
+  FRESULT res = f_open(&fp, fno->fname, FA_READ);
+  if (res != FR_OK) {
+    return false;
+  }
 
-  if (fno->fsize < IBF_NAME_OFFSET + IBF_NAME_MAX) {
+  uint8_t hdr[IBF_NAME_OFFSET + IBF_NAME_MAX];
+  UINT br = 0;
+  FRESULT res2 = f_read(&fp, hdr, sizeof(hdr), &br);
+  f_close(&fp);
+
+  if (res2 != FR_OK || br < sizeof(hdr)) {
     return false;
   }
-  if (f_readhead(dir, fno, sector) != FR_OK) {
-    return false;
-  }
-  return parseHeaderInfo(sector, attr, ibf, ibf_len);
+
+  return parseHeaderInfo(hdr, attr, ibf, ibf_len);
 }
+
 
 // Append "<n" to a name, overwriting its tail if there is no room to grow.
 static void tagName(char* name, size_t name_size, unsigned seq)
