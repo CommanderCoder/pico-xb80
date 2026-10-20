@@ -44,6 +44,12 @@ static uint eb2_datawrite_sm_offset;
 #define DATA_COUNT 8
 #define ADDRESS_COUNT 16
 
+// OE of the TXS0108E level shifters on the universal board (EXT1_29). It sits
+// inside the 16-47 PIO window, so eb_gpio_init() hands it to the PIO; eb_init()
+// takes it back as a plain output once the bus pins are safely inputs. On the
+// original board EXT1_29 is not connected, so driving it is harmless.
+#define PIN_LEVEL_OE 27
+
 // GPIO
 static void eb_gpio_init()
 {
@@ -602,6 +608,12 @@ void eb_init()
     
     pio_sm_set_enabled(eb2_dataread_pio, eb2_dataread_sm, true);
     pio_sm_set_enabled(eb2_datawrite_pio, eb2_datawrite_sm, true);
+
+    // Only now connect the level shifters to the Z80 bus - the PIO is running
+    // and all its pins are inputs, so nothing is driven while it comes up.
+    gpio_init(PIN_LEVEL_OE);
+    gpio_set_dir(PIN_LEVEL_OE, GPIO_OUT);
+    gpio_put(PIN_LEVEL_OE, 1);
 }
 
 
