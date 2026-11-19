@@ -73,7 +73,7 @@ All of the tools, `sjasmplus` included, live in `sharp-mz80k/tools`.
 
 ## Wiring
 
-Only the right-hand column of pins is used from EXT1 and EXT2 on the Olimex board.
+Only the right-hand (odd) column of pins is used from EXT1 and EXT2 on the Olimex board, except pin 40 on both headers, which is GND and is tied to ground along with pin 39.
 
 <div style="display: flex; gap: 1rem;">
   <div style="flex: 1;">
@@ -99,7 +99,7 @@ Only the right-hand column of pins is used from EXT1 and EXT2 on the Olimex boar
 | P33 | B8 | NRD |
 | P35 | B6 | NIOREQ |
 | P37 | B4 | NMREQ |
-| P39 | B3 | GND |
+| P39 | A17, B odd pins | GND |
 
   </div>
 
@@ -126,7 +126,7 @@ Only the right-hand column of pins is used from EXT1 and EXT2 on the Olimex boar
 | P33 | A3 | A13 |
 | P35 | A2 | A14 |
 | P37 | A1 | A15 |
-| P39 | nc | |
+| P39 | A17, B odd pins | GND |
 
   </div>
 </div>

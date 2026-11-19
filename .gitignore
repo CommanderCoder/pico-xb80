@@ -7,7 +7,9 @@ build
 sharp-mz80k/tools/sjasmplus
 sharp-mz80k/FD_rom.h
 minicom.cap
-HARDWARE/*/*backups
+HARDWARE/**/*-backups/
 HARDWARE/**/*.kicad_prl
-HARDWARE/*/output/
+HARDWARE/**/output/
 HARDWARE/**/.history/
+HARDWARE/**/*.rpt
+HARDWARE/**/*.lck
