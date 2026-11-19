@@ -12,6 +12,22 @@ The distance between the EXT1 and EXT2 headers changed between Olimex Pico2-XXL 
 
 Order the board that matches your Olimex revision. Each folder has its own `*_gerbers.zip`, schematic PDF and renders. The two revision-specific boards were made from `board_nochips`: each header and its pads moved 0.17 mm (outwards for Rev A/B, inwards for Rev C), with the tracks following. Both pass ERC and DRC.
 
+### Buffered versions (A8-A15)
+
+| Folder | Rev | Fits |
+|---|---|---|
+| [`board_buffered_rev_ab/`](board_buffered_rev_ab/) | v1.2ab-buf | Olimex Rev A and Rev B |
+| [`board_buffered_rev_c/`](board_buffered_rev_c/) | v1.2c-buf | Olimex Rev C |
+
+A8-A15 arrive on RP2350B GPIO40-47. Those are the ADC-capable pins, and unlike the digital-only GPIOs they are not 5V tolerant. These boards put a 74LVC541A (U1, SOIC-20W) between the MZ-80K connector and EXT2 for those eight lines:
+
+- **Supply and inputs:** U1 runs from the Pico's +3.3V (EXT1 pin 22) with a 100nF decoupling capacitor (C1, 0805). Its inputs accept 5V, and its input threshold suits 5V TTL.
+- **Unpowered Pico:** U1's inputs don't load the bus when the Pico is unpowered.
+- **Delay:** it adds a few ns of delay, which is small next to the firmware's ~200ns `ADDR_DELAY`.
+- **Unchanged lines:** every other signal is wired directly, as on the `board_nochips_*` boards. The other bus GPIOs are 5V tolerant only while the Pico is powered, so power the Pico whenever the MZ-80K is on.
+
+The outline, holes and header positions match the matching `board_nochips_*` board. Each folder's `fab/` also has a BOM and an SMD position file, in case the parts are to be assembled at the fab.
+
 ## Universal board: `board_nochips` (v1.1u)
 
 KiCad project in [`board_nochips/`](board_nochips/). It is a passive adapter (headers only, no chips) between the Olimex Pico2-XXL (Rev A, B and C) and the MZ-80K 50-way expansion connector. It is based on the `xb80_universal` v1.0u design, with the floating PWR_FLAG wired onto GND so ERC is clean.
