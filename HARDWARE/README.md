@@ -27,7 +27,26 @@ Pico on top with headers underneath.  Ribbon cable underneath that.
 
 ### Ordering
 
-2 layers, 1.6 mm FR-4, 1 oz copper, 73.66 x 86.36 mm (2.9 x 3.4 in). The smallest features are 0.2 mm tracks, 0.3 mm drills and 0.6 mm vias, which are all within the standard process at both fabs. No assembly is needed: every part is a through-hole header.
+2 layers, 1.6 mm FR-4, 1 oz copper, 73.66 x 86.36 mm (2.9 x 3.4 in). The smallest features are 0.2 mm tracks, 0.3 mm drills and 0.6 mm vias, which are all within the standard process at both fabs. Every part is a through-hole header, so you can solder them yourself or have the fab fit them (see Assembly).
+
+### Assembly (headers fitted by the fab)
+
+Each board's `fab/` folder has the two files the assembly service asks for, alongside the gerber zip:
+
+- `<board>-bom.csv`: the bill of materials, in JLCPCB's column order (Comment, Designator, Footprint, Quantity, LCSC Part #).
+- `<board>-cpl.csv`: the placement file, in mm. Positions are the centre of each part's pins.
+
+| Part | Ref | Side | Fitted |
+|---|---|---|---|
+| 2x20 female pin socket, 2.54 mm, straight | EXT1, EXT2 | Top | The Olimex board plugs in from above |
+| 2x25 (50-way) shrouded IDC box header, 2.54 mm, straight | XB80 | Bottom | The ribbon plugs in from below |
+
+When ordering:
+
+- **Two-sided assembly:** the parts are on both sides, so ask for through-hole assembly on both sides.
+- **Part numbers:** the `LCSC Part #` column is empty. Pick the parts in the fab's BOM matching step and check that the pin count and pitch match the footprint. Fill the column in if you'll reorder.
+- **IDC header orientation:** check its pin-1 notch in the fab's placement preview. It should match the triangle on the bottom silkscreen. The fab's rotation for this part can differ from KiCad's, and their preview lets you correct it before ordering.
+- **Socket height:** the socket height decides how high the Olimex board sits. Standard 8.5 mm sockets suit male headers on the Olimex.
 
 ### Mounting
 
