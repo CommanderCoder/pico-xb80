@@ -26,7 +26,7 @@ A8-A15 arrive on RP2350B GPIO40-47. Those are the ADC-capable pins, and unlike t
 - **Delay:** it adds a few ns of delay, which is small next to the firmware's ~200ns `ADDR_DELAY`.
 - **Unchanged lines:** every other signal is wired directly, as on the `board_nochips_*` boards. The other bus GPIOs are 5V tolerant only while the Pico is powered, so power the Pico whenever the MZ-80K is on.
 
-The outline, holes and header positions match the matching `board_nochips_*` board. Each folder's `fab/` also has a BOM and an SMD position file, in case the parts are to be assembled at the fab.
+The outline, holes and header positions match the matching `board_nochips_*` board. Each folder's `fab/` has the same BOM and placement files as the other boards (see Assembly), listing the headers plus U1 and C1. U1 and C1 are surface-mount on the top side, so these boards need SMD assembly on the top as well as through-hole assembly on both sides.
 
 ## Universal board: `board_nochips` (v1.1u)
 
