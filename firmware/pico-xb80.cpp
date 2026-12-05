@@ -13,7 +13,7 @@
 
 #include "xb_interface/xb_if.h"
 
-#include "sharp-mz80k/sharp_mz.h"
+#include "targets/sharp-mz80k/sharp_mz.h"
 
 #include "pico-xb80.h"
 

@@ -54,7 +54,7 @@ The project is built and developed with:
 
 The repository includes support for:
 
-* [sjasmplus](https://github.com/z00m128/sjasmplus) for assembling Z80 code into machine-code binaries. The build expects it at `sharp-mz80k/tools/sjasmplus`
+* [sjasmplus](https://github.com/z00m128/sjasmplus) for assembling Z80 code into machine-code binaries. The build expects it at `tools/sjasmplus`
 * `bin2header.py` to convert binary output into a C header suitable for inclusion in the Pico firmware
 
 ## Utility tools
@@ -67,7 +67,7 @@ The project includes a small set of helper scripts for working with Sharp MZ80K 
 * `dedupe_ibf_names.py` — gives files that share an IBF name a name of their own, built from their SD filename (`OTHELLO-KNIGHTS-80K-01.mzf` becomes `OTHELLO-K-01`). It only shows the changes unless run with `--apply`
 * `rename_ibf.py` — shows or changes the IBF name of one file: `rename_ibf.py FILE [NEWNAME]`. It refuses a name another file in the folder already has unless run with `--force`
 
-All of the tools, `sjasmplus` included, live in `sharp-mz80k/tools`.
+All of the tools, `sjasmplus` included, live in `tools/`.
 
 # Build and upload
 
@@ -131,7 +131,7 @@ Only the right-hand (odd) column of pins is used from EXT1 and EXT2 on the Olime
   </div>
 </div>
 
-![sharp-mz80k-bus-pins](sharp-mz80k/mz80k-bus-pins.png)
+![sharp-mz80k-bus-pins](docs/images/mz80k-bus-pins.png)
 
 ## Building
 
@@ -168,9 +168,39 @@ The helper scripts make this easier:
 
 The board can be powered either from the host laptop USB port or from a standard USB power supply.
 
+## Serial output (`minicom`)
+
+The firmware enables USB serial logging (`pico_enable_stdio_usb(pico-xb80 1)` in `CMakeLists.txt`) for startup messages, SD card file listings, and diagnostic output.
+
+On macOS, the board typically appears as `/dev/tty.usbmodem101`. You can check the exact device name with:
+
+```bash
+ls /dev/tty.usbmodem*
+```
+
+If `minicom` is not installed, install it with Homebrew:
+
+```bash
+brew install minicom
+```
+
+Connect to the board at 115200 baud:
+
+```bash
+minicom -D /dev/tty.usbmodem101 -b 115200
+```
+
+To also save the session output to `minicom.cap`, pass `-C`:
+
+```bash
+minicom -D /dev/tty.usbmodem101 -b 115200 -C minicom.cap
+```
+
+Press `Ctrl-A` followed by `X` to exit `minicom`.
+
 # Operating instructions
 
-See [OPERATING.md](OPERATING.md) for instructions on using the interface from the Sharp monitor ROM.
+See [docs/OPERATING.md](docs/OPERATING.md) for instructions on using the interface from the Sharp monitor ROM.
 
 # Reference and acknowledgements
 

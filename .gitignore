@@ -4,8 +4,8 @@ build
 **.bin
 .DS_Store
 .cache/*
-sharp-mz80k/tools/sjasmplus
-sharp-mz80k/FD_rom.h
+tools/sjasmplus
+rom/sharp-mz80k/FD_rom.h
 minicom.cap
 HARDWARE/**/*-backups/
 HARDWARE/**/*.kicad_prl
