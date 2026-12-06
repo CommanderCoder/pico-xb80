@@ -511,14 +511,14 @@ MLHED:
                 ADD     HL, SP
                 LD      A, (HL)
                 CP      12H
-                JR      C, MLH_PROMPT
+                JP      C, MLH_PROMPT
                 CP      42H
-                JR      NC, MLH_PROMPT
+                JP      NC, MLH_PROMPT
                 CALL    IS_SP5025
-                JR      NZ, MLH_PROMPT
+                JP      NZ, MLH_PROMPT
                 LD      A, (458EH)
                 CP      02H
-                JR      NC, MLH_PROMPT
+                JP      NC, MLH_PROMPT
 
                 LD      DE, MBUF+9
                 OR      A
@@ -547,14 +547,30 @@ MLH_LP:         LD      A, (HL)
                 DJNZ    MLH_LP
 MLH_END:        LD      A, 0DH
                 LD      (DE), A
-                ; Intercept LOAD "?" to list BASIC programs on the SD card
+                ; Intercept LOAD "?" (all BASIC) or LOAD "x?" (BASIC starting with x)
                 LD      A, (MBUF+9)
+                CP      0DH
+                JP      Z, MLH_SEND
                 CP      '?'
-                JR      NZ, MLH_SEND
+                JR      NZ, MLH_CHK_X
                 LD      A, (MBUF+10)
                 CP      0DH
-                JR      NZ, MLH_SEND
+                JP      NZ, MLH_SEND
+                LD      D, 00H          ; D = 0: no prefix filter
+                JR      MLH_DIR
+MLH_CHK_X:      LD      E, A
+                LD      A, (MBUF+10)
+                CP      '?'
+                JP      NZ, MLH_SEND
+                LD      A, (MBUF+11)
+                CP      0DH
+                JP      NZ, MLH_SEND
+                LD      A, E
+                CALL    UPCASE
+                LD      D, A            ; D = uppercase filter char
+MLH_DIR:        PUSH    DE
                 CALL    SD_GET_COUNT
+                POP     DE
                 OR      A
                 JP      Z, M_ERR
                 LD      B, A
@@ -564,10 +580,19 @@ MLH_DIR_LP:     LD      A, C
                 LD      A, (FILE_ATTR)
                 CP      02H             ; Show BASIC programs (attr == 02H)
                 JR      NZ, MLH_DIR_NX
-                PUSH    BC
+                LD      A, D
+                OR      A
+                JR      Z, MLH_DIR_PR
+                LD      A, (WORKING_STORE)
+                CALL    UPCASE
+                CP      D
+                JR      NZ, MLH_DIR_NX
+MLH_DIR_PR:     PUSH    BC
+                PUSH    DE
                 LD      DE, WORKING_STORE
                 CALL    MON_MESSAGE
                 CALL    LETLN
+                POP     DE
                 POP     BC
 MLH_DIR_NX:     INC     C
                 DJNZ    MLH_DIR_LP

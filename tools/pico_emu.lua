@@ -78,6 +78,7 @@ local function parse_mzf(path, disk_name)
         raw_hdr = raw:sub(1, 128),
         attr = attr,
         ibf_name = ibf_name,
+        raw_name = disp,
         disp_name = disp,
         fsize = #body,
         sadrs = sadrs,
@@ -87,6 +88,35 @@ local function parse_mzf(path, disk_name)
 end
 
 local files = {}
+local last_loaded_idx = 0 -- 0 = start of tape; updated on load, reset on CMD_FILECOUNT
+
+local function disambiguate_names()
+    local tagged = {}
+    for i = 1, #files do
+        if not tagged[i] then
+            local base = files[i].raw_name
+            local shared = 0
+            for j = i, #files do
+                if not tagged[j] and files[j].raw_name:lower() == base:lower() then
+                    shared = shared + 1
+                end
+            end
+            if shared > 1 then
+                local seq = 0
+                for j = i, #files do
+                    if not tagged[j] and files[j].raw_name:lower() == base:lower() then
+                        seq = seq + 1
+                        local tag = ";" .. tostring(seq)
+                        local max_base = 17 - #tag
+                        local prefix = files[j].raw_name:sub(1, max_base)
+                        files[j].disp_name = prefix .. tag
+                        tagged[j] = true
+                    end
+                end
+            end
+        end
+    end
+end
 
 local function scan_sdcard()
     files = {}
@@ -101,7 +131,8 @@ local function scan_sdcard()
         end
     end
     p:close()
-    table.sort(files, function(a, b) return a.disk_name < b.disk_name end)
+    table.sort(files, function(a, b) return a.disk_name:lower() < b.disk_name:lower() end)
+    disambiguate_names()
 end
 
 -- Command state machine
@@ -115,16 +146,58 @@ local function reset_sm()
     save_ctx = {}
 end
 
-local function find_entry(want, ibf_only)
+local function find_entry(want, allow_prefix, sequential)
+    if #files == 0 then return nil end
     local w = want:lower():gsub("%s+$", "")
-    for _, entry in ipairs(files) do
-        if entry.disp_name:lower() == w then
-            return entry
+    local start = (sequential and last_loaded_idx >= 1 and last_loaded_idx < #files) and (last_loaded_idx + 1) or 1
+
+    if w == "" then
+        if allow_prefix and sequential then
+            last_loaded_idx = start
+            return files[start]
         end
-        if not ibf_only and (entry.disk_name:lower() == w or entry.disk_name:lower() == (w .. ".mzf")) then
-            return entry
+        return nil
+    end
+
+    -- 1. exact listed name (carries ;n tag when shared)
+    for step = 0, #files - 1 do
+        local idx = ((start - 1 + step) % #files) + 1
+        if files[idx].disp_name:lower() == w then
+            if sequential then last_loaded_idx = idx end
+            return files[idx]
         end
     end
+
+    -- 2. exact raw IBF name (advances sequentially across duplicates)
+    for step = 0, #files - 1 do
+        local idx = ((start - 1 + step) % #files) + 1
+        if files[idx].raw_name:lower() == w then
+            if sequential then last_loaded_idx = idx end
+            return files[idx]
+        end
+    end
+
+    -- 3. exact SD filename
+    for step = 0, #files - 1 do
+        local idx = ((start - 1 + step) % #files) + 1
+        local d = files[idx].disk_name:lower()
+        if d == w or d == (w .. ".mzf") then
+            if sequential then last_loaded_idx = idx end
+            return files[idx]
+        end
+    end
+
+    if not allow_prefix then return nil end
+
+    -- 4. IBF name prefix
+    for step = 0, #files - 1 do
+        local idx = ((start - 1 + step) % #files) + 1
+        if files[idx].raw_name:lower():sub(1, #w) == w then
+            if sequential then last_loaded_idx = idx end
+            return files[idx]
+        end
+    end
+
     return nil
 end
 
@@ -192,6 +265,7 @@ end
 local function handle_byte(b)
     if state == "IDLE" then
         if b == CMD_FILECOUNT then
+            last_loaded_idx = 0
             scan_sdcard()
             push_rx(0x00) -- ack
             push_rx(#files & 0xFF)
@@ -254,6 +328,7 @@ local function handle_byte(b)
         if not entry then
             push_rx(0xF1)
         else
+            last_loaded_idx = b + 1
             push_file_payload(entry)
         end
         state = "IDLE"
@@ -283,7 +358,7 @@ local function handle_byte(b)
         save_ctx.name[#save_ctx.name + 1] = b
         if #save_ctx.name >= 33 then
             local want = trim_cr_nul(save_ctx.name)
-            local found = find_entry(want, false)
+            local found = find_entry(want, false, true)
             if not found then
                 push_rx(0xF1)
             else
@@ -378,7 +453,7 @@ local function handle_byte(b)
         if #save_ctx.name >= 33 then
             scan_sdcard()
             local want = trim_cr_nul(save_ctx.name)
-            local found = find_entry(want, true)
+            local found = find_entry(want, true, true)
             if not found then
                 push_rx(0xF1)
             else

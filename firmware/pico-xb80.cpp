@@ -5,7 +5,8 @@
 
 #include <stdio.h>
 #include <stdint.h>
-#include <strings.h> 
+#include <strings.h>
+#include <algorithm>
 
 #include "pico/stdlib.h"
 
@@ -338,6 +339,12 @@ void establishFileList(const char* rootdir)
     }
   }
   f_closedir(&dir);
+
+  // Sort deterministically by SD filename so multi-part files (-01, -02, -03)
+  // stay in tape order regardless of FAT directory entry order.
+  std::sort(FileList, FileList + FileCount, [](const FileEntry& a, const FileEntry& b) {
+    return strcasecmp(a.fno.fname, b.fno.fname) < 0;
+  });
 
   disambiguateNames();
 

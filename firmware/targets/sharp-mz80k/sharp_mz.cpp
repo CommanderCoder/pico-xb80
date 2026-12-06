@@ -209,7 +209,12 @@ bool sd_missing = false;
 
 
 
+// Tape-position cursor into FileList for sequential cassette loading (-1 = start).
+// Reset on sdinit() and FILECOUNT (*FDF menu). Updated when loading a file.
+static int16_t last_loaded_index = -1;
+
 void sdinit(void){
+  last_loaded_index = -1;
   // SD system initialization
   if( !InitSDFatFs() )
   {
@@ -365,44 +370,66 @@ static void strip_mzf(char *dest, size_t dest_len, const char *sdname)
 //
 // With allow_prefix set, a leading-substring match is accepted too, matching
 // how BASIC lets you abbreviate a name after LOAD.
+// With sequential set, searches starting after last_loaded_index (wrapping
+// around once) and updates last_loaded_index on match, emulating a cassette
+// tape advancing to the next file. When allow_prefix and sequential are both
+// set, an empty name ("") selects the next file after last_loaded_index.
 static bool resolve_name(const char *name, char *path, size_t path_len,
-                         bool allow_prefix)
+                         bool allow_prefix, bool sequential = false)
 {
-  if (name[0] == '\0') return false;
-
   establishFileList(ROOT_DIR);
   const uint8_t count = getFileCount();
+  if (count == 0) return false;
+
+  const uint8_t start = (sequential && last_loaded_index >= 0 && last_loaded_index + 1 < count)
+                        ? (uint8_t)(last_loaded_index + 1)
+                        : 0;
+
+  if (name[0] == '\0')
+  {
+    if (!allow_prefix || !sequential) return false;
+    last_loaded_index = start;
+    addrootdir(path, getFileName(start), path_len);
+    return true;
+  }
+
   const size_t want = strlen(name);
 
   // 1. exact listed name, which carries the ;n tag when a name is shared and
   //    so is the only way to single out one file of a duplicate group
-  for (uint8_t i = 0; i < count; i++)
+  for (uint8_t step = 0; step < count; step++)
   {
+    uint8_t i = (uint8_t)((start + step) % count);
     if (strcasecmp(getDisplayName(i), name) == 0)
     {
+      if (sequential) last_loaded_index = i;
       addrootdir(path, getFileName(i), path_len);
       return true;
     }
   }
 
   // 2. exact IBF name as the header holds it, so an untagged name typed from
-  //    BASIC still finds the first file carrying it
-  for (uint8_t i = 0; i < count; i++)
+  //    BASIC still finds the first (or next, in sequential mode) file carrying it
+  for (uint8_t step = 0; step < count; step++)
   {
+    uint8_t i = (uint8_t)((start + step) % count);
     if (strcasecmp(getRawName(i), name) == 0)
     {
+      if (sequential) last_loaded_index = i;
       addrootdir(path, getFileName(i), path_len);
       return true;
     }
   }
 
   // 3. exact SD filename
-  for (uint8_t i = 0; i < count; i++)
+  for (uint8_t step = 0; step < count; step++)
   {
+    uint8_t i = (uint8_t)((start + step) % count);
     char base[300];
     strip_mzf(base, sizeof(base), getFileName(i));
     if (strcasecmp(base, name) == 0)
     {
+      if (sequential) last_loaded_index = i;
       addrootdir(path, getFileName(i), path_len);
       return true;
     }
@@ -411,10 +438,12 @@ static bool resolve_name(const char *name, char *path, size_t path_len,
   if (!allow_prefix) return false;
 
   // 4. IBF name beginning with the requested text
-  for (uint8_t i = 0; i < count; i++)
+  for (uint8_t step = 0; step < count; step++)
   {
+    uint8_t i = (uint8_t)((start + step) % count);
     if (strncasecmp(getRawName(i), name, want) == 0)
     {
+      if (sequential) last_loaded_index = i;
       addrootdir(path, getFileName(i), path_len);
       return true;
     }
@@ -681,7 +710,7 @@ void f_load(void)
   _DEBUG("%s (%s) \n", i_name, sharpToAsciiDbg(i_name));
 
   char f_name[300];
-  if (resolve_name(i_name, f_name, sizeof(f_name), false))
+  if (resolve_name(i_name, f_name, sizeof(f_name), false, true))
   {
     f_send(f_name);
   }
@@ -1390,7 +1419,7 @@ void mon_lhead(void){
   // Match on the IBF name inside the header, not the SD card filename.
   // A leading-substring match is allowed so a name can be abbreviated after
   // LOAD, which is how the old SD-filename wildcard search behaved.
-  if (resolve_name(m_name, m_name_copy, sizeof(m_name_copy), true))
+  if (resolve_name(m_name, m_name_copy, sizeof(m_name_copy), true, true))
   {
     xb_if_sndbyte(0x00);  // Send OK
     _DEBUG("ok\n");
@@ -1655,6 +1684,7 @@ void mzcmd_commandwait()
       break;
     case FILECOUNT:
       println("COUNT FILES");
+      last_loaded_index = -1;
       // Scan first, then answer: the status and the count go out back to
       // back like every other exchange. Sending the status before the scan
       // left the Z80 polling an idle mailbox for the whole scan and it was
