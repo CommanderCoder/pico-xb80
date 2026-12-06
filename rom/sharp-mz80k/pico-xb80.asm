@@ -19,13 +19,18 @@
 
 GETL            EQU 0003H
 LETLN           EQU 0006H
+PRNTS           EQU 000CH
 MON_VIDEO       EQU 0012H
 MON_MESSAGE     EQU 0015H
 MON_STRING      EQU 0018H
 MON_GETKEY      EQU 001BH
 MONITOR_80K     EQU 0082H
 PRTWRD          EQU 03BAH
+PRTBYT          EQU 03C3H
 HLHEX           EQU 0410H
+TWOHEX          EQU 041FH
+ADCN            EQU 0BB9H
+DISPCH          EQU 0DB5H
 
 IBUFE           EQU 10F0H
 FNAME           EQU 10F1H
@@ -55,6 +60,7 @@ FILE_ATTR       EQU 0CB24H
 FILTER_CHR      EQU 0CB25H
 TYPE_MODE       EQU 0CB26H
 RUN_FLAG        EQU 0CB27H
+DUMP_ADR        EQU 0CB28H
 BASIC_LOAD_NAME EQU 11D0H
 BASIC_LOAD_PEND EQU 11E2H
 BASIC_AUTO_STEP EQU 11E3H
@@ -85,7 +91,7 @@ CMD_DELIDX      EQU 0A3H
 
                 ORG     0F001H
 START:
-                JP      INIT
+                JP      FDSTART
 
 ; Fixed tape-redirect jump table for filehandle_patch.py (0F004H-0F010H)
 ENT1:           JP      MSHED           ; 0021H PHEAD
@@ -1388,6 +1394,236 @@ SH_NEXT:        LD      A, (HL)
                 CALL    WAIT_KEY
                 JP      DRAW_SCREEN
 
+; ============================================================================
+; Monitor Command Dispatcher: *FD, *FDF, *FDS, *FDM, *FDW
+; ============================================================================
+FDSTART:
+                CALL    MB_RESET
+                LD      DE, LBUF
+                LD      A, (DE)
+                CP      '*'
+                JR      NZ, FDS1
+                INC     DE
+FDS1:           LD      A, (DE)
+                CP      'F'
+                JP      NZ, INIT
+                INC     DE
+                LD      A, (DE)
+                CP      'D'
+                JP      NZ, INIT
+                INC     DE
+                LD      A, (DE)
+                CP      0DH
+                JR      Z, FDBOOT
+                CP      20H
+                JR      Z, FDBOOT
+                CP      '/'
+                JR      Z, FDBOOT
+                CP      'F'
+                JP      Z, INIT
+                CP      'S'
+                JP      Z, FDSAVE
+                CP      'M'
+                JP      Z, FDMEM
+                CP      'W'
+                JP      Z, FDWRITE
+                LD      DE, MSG_CMD
+                CALL    MON_MESSAGE
+                CALL    LETLN
+                JP      MONITOR_80K
+
+; *FD : autoboot 0000.mzf
+FDBOOT:
+                LD      HL, DEFNAME
+                CALL    SD_LOAD_BY_NAME
+                OR      A
+                JR      NZ, FD_ERR
+                LD      HL, (EXEAD)
+                JP      (HL)
+FD_ERR:         LD      DE, MSG_IOERR
+                CALL    MON_MESSAGE
+                CALL    LETLN
+                JP      MONITOR_80K
+
+; *FDS saddr eaddr xaddr filename
+FDSAVE:
+                INC     DE
+                INC     DE
+                PUSH    DE
+                CALL    HLHEX
+                JR      C, FD_ADERR
+                LD      (SADRS), HL
+                POP     DE
+                INC     DE
+                INC     DE
+                INC     DE
+                INC     DE
+                INC     DE
+                PUSH    DE
+                CALL    HLHEX
+                JR      C, FD_ADERR
+                PUSH    HL
+                LD      BC, (SADRS)
+                AND     A
+                SBC     HL, BC
+                POP     HL
+                JR      Z, FD_ADERR
+                JR      C, FD_ADERR
+                LD      (EADRS), HL
+                POP     DE
+                INC     DE
+                INC     DE
+                INC     DE
+                INC     DE
+                INC     DE
+                PUSH    DE
+                CALL    HLHEX
+                JR      C, FD_ADERR
+                LD      (EXEAD), HL
+                POP     DE
+                INC     DE
+                INC     DE
+                INC     DE
+                INC     DE
+                INC     DE
+                LD      A, (DE)
+                CP      31H
+                JR      C, FD_NMERR
+                EX      DE, HL
+                CALL    SD_SAVE_FILE
+                OR      A
+                JR      NZ, FD_ERR
+                LD      DE, MSG_SVOK
+                CALL    MON_MESSAGE
+                CALL    LETLN
+                JP      MONITOR_80K
+FD_ADERR:       POP     DE
+FD_ADERR2:      LD      DE, MSG_BADADR
+                CALL    MON_MESSAGE
+                CALL    LETLN
+                JP      MONITOR_80K
+FD_NMERR:       LD      DE, MSG_BADNAM
+                CALL    MON_MESSAGE
+                CALL    LETLN
+                JP      MONITOR_80K
+
+; *FDM saddr : dump memory, 128 bytes per screen
+FDMEM:
+                INC     DE
+                INC     DE
+                CALL    HLHEX
+                JR      C, FD_ADERR2
+                LD      (DUMP_ADR), HL
+FDM_SCREEN:     LD      C, 10H
+FDM_ROW:        LD      HL, (DUMP_ADR)
+                CALL    PRTWRD
+                CALL    PRNTS
+                LD      HL, (DUMP_ADR)
+                LD      B, 08H
+FDM_HEX:        LD      A, (HL)
+                CALL    PRTBYT
+                CALL    PRNTS
+                CALL    BRK_TEST
+                JR      Z, FDM_END
+                INC     HL
+                DJNZ    FDM_HEX
+                LD      HL, (DUMP_ADR)
+                LD      B, 08H
+FDM_CHR:        LD      A, (HL)
+                CALL    PUTCHR
+                CALL    BRK_TEST
+                JR      Z, FDM_END
+                INC     HL
+                DJNZ    FDM_CHR
+                LD      (DUMP_ADR), HL
+                CALL    LETLN
+                DEC     C
+                JR      NZ, FDM_ROW
+                CALL    PAGE_PROMPT
+                CP      02H
+                JR      Z, FDM_END
+                CP      01H
+                JR      NZ, FDM_SCREEN
+                LD      HL, (DUMP_ADR)
+                LD      DE, 0100H
+                AND     A
+                SBC     HL, DE
+                LD      (DUMP_ADR), HL
+                JR      FDM_SCREEN
+FDM_END:        JP      MONITOR_80K
+
+; *FDW saddr hexbytes
+FDWRITE:
+                INC     DE
+                INC     DE
+                CALL    HLHEX
+                JR      C, FD_ADERR2
+                INC     DE
+                INC     DE
+                INC     DE
+                INC     DE
+FDW_SKIP1:      LD      A, (DE)
+                CP      0DH
+                JR      Z, FDW_END
+                CP      20H
+                JR      NZ, FDW_BYTE
+                INC     DE
+                JR      FDW_SKIP1
+FDW_BYTE:       CALL    TWOHEX
+                JR      C, FDW_PROMPT
+                LD      (HL), A
+                INC     HL
+FDW_SKIP2:      LD      A, (DE)
+                CP      0DH
+                JR      Z, FDW_PROMPT
+                CP      20H
+                JR      NZ, FDW_BYTE
+                INC     DE
+                JR      FDW_SKIP2
+FDW_PROMPT:     LD      DE, MSG_FDW
+                CALL    MON_MESSAGE
+                CALL    PRTWRD
+                CALL    PRNTS
+                LD      DE, LBUF
+                CALL    GETL
+                LD      A, (LBUF)
+                CP      1BH
+                JR      Z, FDW_END
+                LD      DE, LBUF+3
+                JR      FDWRITE
+FDW_END:        JP      MONITOR_80K
+
+PAGE_PROMPT:    LD      DE, MSG_PAGEK
+                CALL    MON_MESSAGE
+                CALL    LETLN
+                CALL    WAIT_KEY
+                CP      KEY_BREAK
+                JR      Z, PP_BRK
+                CP      'B'
+                JR      Z, PP_BACK
+                XOR     A
+                RET
+PP_BACK:        LD      A, 01H
+                RET
+PP_BRK:         LD      A, 02H
+                RET
+
+BRK_TEST:       PUSH    BC
+                PUSH    DE
+                PUSH    HL
+                CALL    MON_GETKEY
+                CP      KEY_BREAK
+                POP     HL
+                POP     DE
+                POP     BC
+                RET
+
+PUTCHR:         CP      20H
+                JR      NC, PUTC1
+                LD      A, 20H
+PUTC1:          CALL    ADCN
+                JP      DISPCH
+
 TITLE_MSG:      DB      'PICO-XB80 BY COMMANDER CODER 2026',0DH
 HEADER_MSG:     DB      'NAME',0DH
 FOOTER_MSG:     DB      'H=HELP X=RUN ',05EH,'BRK=EXIT',0DH
@@ -1442,5 +1678,9 @@ SP5025_SIG1:    DB      2AH, 63H, 45H, 0F9H
 SP5025_SIG2:    DB      11H, 00H, 44H, 0CDH
 STR_LOAD_CMD:   DB      'LOAD',0DH
 STR_RUN_CMD:    DB      'RUN',0DH
+DEFNAME:        DB      '0000',0DH
+MSG_CMD:        DB      'COMMAND ERROR',0DH
+MSG_PAGEK:      DB      'NEXT:ANY BACK:B BREAK:SHIFT+BREAK',0DH
+MSG_FDW:        DB      '*FDW ',0DH
 
                 END     START

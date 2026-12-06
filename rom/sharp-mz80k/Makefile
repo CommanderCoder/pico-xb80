@@ -42,7 +42,7 @@ test-pico: build-pico
 	'-- Automated UI + SD mailbox verification script' \
 	'local frame = 0' \
 	'local keys = {' \
-	'    {120, "F"}, {140, "D"}, {160, "\r"},' \
+	'    {120, "F"}, {140, "D"}, {160, "F"}, {180, "\r"},' \
 	'    {260, "S"},' \
 	'    {290, "V"},' \
 	'    {320, "C"}, {340, "0"}, {360, "0"}, {380, "0"}, {400, "\r"},' \

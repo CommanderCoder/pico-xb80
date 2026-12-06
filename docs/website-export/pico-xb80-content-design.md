@@ -83,7 +83,31 @@
 
 ---
 
-## 5. Operating Reference (File Menu Keys)
+## 5. Operating Reference
+
+### Monitor Commands (`*` Prompt)
+
+All filenames use the internal **IBF filename** (max 16 characters), falling back to the SD card filename if no IBF name matches.
+
+- **`*FD`**
+  Autoboots `/MZ_FD/0000.mzf` from the SD card (commonly set to BASIC SP-5025 for quick startup).
+
+- **`*FDF`**
+  Launches the interactive 40×25 File Menu listing `.mzf` files on the SD card by their IBF filename (`[B]` for BASIC, `[M]` for machine code, `[?]` for other).
+
+- **`*FDS saddr eaddr xaddr filename`**
+  Saves MZ-80K memory from `saddr` to `eaddr` with execution address `xaddr` (4-digit hex) to `/MZ_FD/<filename>.mzf`, setting both the IBF filename and SD filename.
+  - Example: `*FDS 1200 2FFF 1200 TEST`
+
+- **`*FDM saddr`**
+  Dumps MZ-80K memory starting at `saddr` (4-digit hex), 128 bytes per screen.
+  - Controls: any key for next 128 bytes, `B` for previous 128 bytes, `Shift+Break` to cancel.
+
+- **`*FDW saddr hexbytes...`**
+  Interactively writes 2-digit hex bytes into MZ-80K memory starting at `saddr` (spaces optional). Pressing `Enter` commits the line and advances to the next address; pressing `Enter` on an empty line stops.
+  - Examples: `*FDW 1200 01 02 03 04` or `*FDW 1200 01020304`
+
+### File Menu Keys (`*FDF`)
 
 | Key | Action |
 |---|---|
