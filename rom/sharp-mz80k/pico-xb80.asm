@@ -102,9 +102,9 @@ MAIN_LOOP:
                 CP      KEY_BREAK
                 JR      Z, DO_EXIT
                 CP      KEY_CR
-                JR      Z, DO_OPEN
+                JP      Z, DO_OPEN
                 CP      0DH
-                JR      Z, DO_OPEN
+                JP      Z, DO_OPEN
                 CP      'W'
                 JR      Z, DO_UP
                 CP      'S'
@@ -145,17 +145,23 @@ INIT:
                 LD      (BASIC_AUTO_STEP), A
                 DEC     A               ; 0FFH
                 LD      (CACHED_PAGE), A
+                CALL    CLEAR_SCREEN
+                LD      HL, 0002H
+                LD      DE, TITLE_MSG
+                CALL    PRINT_AT
+                LD      DE, MSG_LOADING
+                CALL    SHOW_STATUS
                 CALL    DRAW_SCREEN
                 JR      MAIN_LOOP
 
 DO_UP:          CALL    MOVE_UP
-                JR      MAIN_LOOP
+                JP      MAIN_LOOP
 DO_DOWN:        CALL    MOVE_DOWN
-                JR      MAIN_LOOP
+                JP      MAIN_LOOP
 DO_LEFT:        CALL    PAGE_LEFT
-                JR      MAIN_LOOP
+                JP      MAIN_LOOP
 DO_RIGHT:       CALL    PAGE_RIGHT
-                JR      MAIN_LOOP
+                JP      MAIN_LOOP
 DO_OPEN:        LD      A, 01H
                 JR      DO_LOAD_GO
 DO_LOAD_ONLY:   XOR     A
@@ -289,16 +295,57 @@ MB_RX_WORD:
                 RET
 
 MB_RX_BLOCK:
+                PUSH    IX
+                PUSH    BC
+                ; Compute IX = 0D000H + row * 40 + col from CURSOR (L=col, H=row)
+                LD      HL, (CURSOR)
+                LD      A, H
+                CP      25
+                JR      C, MB_RB_ROWOK
+                LD      A, 24
+MB_RB_ROWOK:    LD      B, A
+                LD      A, L
+                CP      40
+                JR      C, MB_RB_COLOK
+                LD      A, 39
+MB_RB_COLOK:    LD      C, A            ; C = col
+                LD      HL, 0D000H
+                LD      DE, 40
+                LD      A, B
+                OR      A
+                JR      Z, MB_RB_ADDCOL
+MB_RB_MUL:      ADD     HL, DE
+                DJNZ    MB_RB_MUL
+MB_RB_ADDCOL:   LD      E, C
+                LD      D, 00H
+                ADD     HL, DE
+                PUSH    HL
+                POP     IX              ; IX = VRAM cell at cursor
+                LD      B, (IX+0)       ; save original VRAM char
+                LD      C, 00H          ; blink phase
                 LD      DE, (FSIZE)
                 LD      HL, (SADRS)
 MB_RB_LOOP:     LD      A, D
                 OR      E
-                RET     Z
-                CALL    MB_RX_BYTE
+                JR      Z, MB_RB_DONE
+                LD      A, E
+                AND     7FH             ; flash eye every 128 bytes
+                JR      NZ, MB_RB_RX
+                LD      A, 00FH         ; 'O' (open eye)
+                BIT     0, C
+                JR      Z, MB_RB_EYE
+                LD      A, 02AH         ; '-' (closed eye)
+MB_RB_EYE:      LD      (IX+0), A
+                INC     C
+MB_RB_RX:       CALL    MB_RX_BYTE
                 LD      (HL), A
                 INC     HL
                 DEC     DE
                 JR      MB_RB_LOOP
+MB_RB_DONE:     LD      (IX+0), B       ; restore original VRAM char
+                POP     BC
+                POP     IX
+                RET
 
 MB_TX_BLOCK:
                 LD      HL, (EADRS)
@@ -913,6 +960,8 @@ LOAD_SELECTED:
                 LD      A, (CACHED_COUNT)
                 OR      A
                 RET     Z
+                LD      DE, MSG_LOADING
+                CALL    SHOW_STATUS
                 ; If RUN_FLAG == 1 and attr == 02H (BASIC), autorun via SP-5025
                 LD      A, (RUN_FLAG)
                 OR      A
@@ -1356,6 +1405,7 @@ MSG_NOFIL:      DB      '(EMPTY)',0DH
 MSG_IOERR:      DB      'ERR',0DH
 MSG_SVOK:       DB      'SAVED',0DH
 MSG_LOADED:     DB      'LOADED AT ',0DH
+MSG_LOADING:    DB      'LOADING ',0DH
 MSG_FILTER:     DB      'FILTER LETTER (CR=ALL):',0DH
 MSG_DELQ:       DB      'DELETE? Y/N ',0DH
 MSG_DELOK:      DB      'DELETED',0DH
