@@ -109,9 +109,9 @@ MAIN_LOOP:
                 JR      Z, DO_UP
                 CP      'S'
                 JR      Z, DO_DOWN
-                CP      ','
+                CP      'A'
                 JR      Z, DO_LEFT
-                CP      '.'
+                CP      'D'
                 JR      Z, DO_RIGHT
                 CP      'X'
                 JR      Z, DO_OPEN
@@ -123,7 +123,7 @@ MAIN_LOOP:
                 JR      Z, DO_TYPE
                 CP      'F'
                 JR      Z, DO_FILTER
-                CP      'D'
+                CP      'R'
                 JR      Z, DO_DELETE
                 CP      'H'
                 JR      Z, DO_HELP
@@ -915,7 +915,8 @@ MOVE_UP:
                 CALL    CLEAR_ARROW
                 DEC     A
                 LD      (CURSOR_VAR), A
-                JP      DRAW_ARROW
+                CALL    DRAW_ARROW
+                JR      KEY_DELAY
 
 MOVE_DOWN:
                 LD      A, (CACHED_COUNT)
@@ -929,7 +930,13 @@ MOVE_DOWN:
                 CALL    CLEAR_ARROW
                 INC     A
                 LD      (CURSOR_VAR), A
-                JP      DRAW_ARROW
+                CALL    DRAW_ARROW
+KEY_DELAY:      LD      BC, 2000H       ; ~106ms @ 2MHz to pace held W/S repeat
+KD_LP:          DEC     BC
+                LD      A, B
+                OR      C
+                JR      NZ, KD_LP
+                RET
 
 PAGE_LEFT:
                 LD      A, (PAGE_VAR)
@@ -939,16 +946,21 @@ PAGE_LEFT:
                 LD      (PAGE_VAR), A
                 XOR     A
                 LD      (CURSOR_VAR), A
+                LD      DE, MSG_LOADING
+                CALL    SHOW_STATUS
                 JP      DRAW_SCREEN
 
 PAGE_RIGHT:
+                LD      DE, MSG_LOADING
+                CALL    SHOW_STATUS
                 LD      A, (PAGE_VAR)
                 INC     A
                 CALL    GET_PAGE
                 OR      A
                 JR      NZ, PR_OK
                 LD      A, (PAGE_VAR)
-                JP      GET_PAGE
+                CALL    GET_PAGE
+                JP      CLEAR_MSG_ROW
 PR_OK:          LD      A, (PAGE_VAR)
                 INC     A
                 LD      (PAGE_VAR), A
@@ -1247,9 +1259,9 @@ DS_ERR:         EI
                 JP      IO_ERR_MSG
 
 DRAW_SCREEN:
-                CALL    CLEAR_SCREEN
                 LD      A, (PAGE_VAR)
                 CALL    GET_PAGE
+                CALL    CLEAR_SCREEN
                 LD      HL, 0002H
                 LD      DE, TITLE_MSG
                 CALL    PRINT_AT
@@ -1383,22 +1395,23 @@ HELP_TAB:
                 DB      'FILE MENU KEYS',0DH
                 DB      ' ',0DH
                 DB      'W S    UP DOWN',0DH
-                DB      ', .    PAGE BACK/FWD',0DH
+                DB      'A D    PAGE BACK/FWD',0DH
                 DB      'X CR   RUN FILE',0DH
                 DB      'L      LOAD ONLY',0DH
                 DB      'F      FILTER LETTER',0DH
                 DB      'T      TYPE TOGGLE',0DH
-                DB      'D      DELETE FILE',0DH
+                DB      'R      REMOVE FILE',0DH
                 DB      'V      SAVE BLOCK',0DH
                 DB      'H      THIS HELP',0DH
                 DB      'SHIFT+BREAK  EXIT',0DH
                 DB      ' ',0DH
                 DB      'IN BASIC:',0DH
                 DB      'LOAD "?"     LIST',0DH
+                DB      'LOAD "X?"    LIST BY LETTER',0DH
                 DB      'LOAD "NAME"  BY IBF',0DH
                 DB      ' ',0DH
                 DB      'PRESS ANY KEY',0DH
-HELP_LINES      EQU     18
+HELP_LINES      EQU     19
 ARROW_STR:      DB      0C6H,0DH
 SPACE_STR:      DB      ' ',0DH
 MSG_NOFIL:      DB      '(EMPTY)',0DH
