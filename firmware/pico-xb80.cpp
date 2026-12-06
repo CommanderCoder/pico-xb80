@@ -344,7 +344,7 @@ void establishFileList(const char* rootdir)
   // NOTE - FileCount is clamped to 255, so if there are more than 255 files, only the first 255 will be stored in FileList.
 
 
-  // Dump the file list in the same layout as sharp-mz80k/tools/mz_tape_info.py,
+  // Dump the file list in the same layout as artefacts/tools/mz_tape_info.py,
   // with the name as listed to the Z80 (;n tags included). The (cas)/(FD)
   // patch status is left out: it needs every file read in full, and this
   // scan runs while the Z80 waits.

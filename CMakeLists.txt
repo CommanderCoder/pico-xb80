@@ -62,8 +62,8 @@ pico_generate_pio_header(pico-xb80 ${CMAKE_CURRENT_LIST_DIR}/firmware/sdcard/sd_
 set(ROM_ASM_SOURCE 
     "${CMAKE_CURRENT_LIST_DIR}/rom/sharp-mz80k/pico-xb80.asm"
     )
-set(ROM_BIN_OUTPUT ${CMAKE_BINARY_DIR}/FD_rom.bin)
-set(ROM_HEADER_OUTPUT ${CMAKE_BINARY_DIR}/generated/FD_rom.h)
+set(ROM_BIN_OUTPUT ${CMAKE_BINARY_DIR}/pico_xb80_rom.bin)
+set(ROM_HEADER_OUTPUT ${CMAKE_BINARY_DIR}/generated/pico-xb80-rom.h)
 
 add_custom_command(
     OUTPUT "${ROM_BIN_OUTPUT}" "${ROM_HEADER_OUTPUT}"

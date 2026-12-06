@@ -49,7 +49,7 @@ https://copilot.microsoft.com/shares/5pAqiwKpG3UoPwfFo242L
 ; 16-bit address, so a Z80 memory access and an IO access that happen to
 ; share the same low byte are handled identically today. If the transfer
 ; protocol moves to IN/OUT-based IOREQ cycles (the mailbox equates are at
-; Z80_TO_PICO_DATA in sharp-mz80k/FD_rom.s), gate these loops on
+; Z80_TO_PICO_DATA in rom/sharp-mz80k/pico-xb80.asm), gate these loops on
 ; `wait 0 gpio, PIN_NIOREQ` and drop the address capture down to 8 bits
 ; (A0-A7) - simpler decode here, and it frees the Pico-side table in
 ; xb_if.h from a 64K-entry shadow down to <=256 entries.

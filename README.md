@@ -142,6 +142,20 @@ cmake -S . -B build -G Ninja
 cmake --build build
 ```
 
+To clean build outputs (objects, generated PIO/ROM headers, and firmware binaries):
+
+```bash
+cmake --build build --target clean
+```
+
+For a full clean including the CMake cache (for example, after moving or renaming source files):
+
+```bash
+rm -rf build
+cmake -S . -B build -G Ninja
+cmake --build build
+```
+
 ## Uploading
 
 To put the Pico into bootloader mode:
@@ -197,6 +211,20 @@ minicom -D /dev/tty.usbmodem101 -b 115200 -C minicom.cap
 ```
 
 Press `Ctrl-A` followed by `X` to exit `minicom`.
+
+## Testing in MAME
+
+You can test changes to `rom/sharp-mz80k/pico-xb80.asm` in MAME without hardware using the Lua Pico mailbox emulator (`tools/pico_emu.lua`), which backs the SD interface with the sample `.mzf` files in `samples/sharp-mz80k/`.
+
+Requires `mame` on your `$PATH` and `tools/sjasmplus`. From `rom/sharp-mz80k`:
+
+```bash
+make build-pico   # assemble pico-xb80.asm into mame/roms/mz80k/pico_xb80.rom
+make run-pico     # launch windowed MAME with pico_xb80.rom as the FD ROM (type FD at the * prompt)
+make test-pico    # run the headless MAME integration test (FD menu, cursor, Save, Exit)
+```
+
+From the project root, you can run `make -C rom/sharp-mz80k <target>`, or use the **`Build FD ROM`** and **`Run FD ROM in MAME`** VS Code tasks.
 
 # Operating instructions
 

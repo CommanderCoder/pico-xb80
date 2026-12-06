@@ -79,7 +79,7 @@ extern "C"
 //
 // NOTE - this shadows the Z80's *entire* 64K memory map (128KB of Pico RAM,
 // data+permission byte per address) purely so a handful of memory-mapped
-// handshake registers (Z80_TO_PICO_DATA/FLAG etc, see sharp-mz80k/FD_rom.s)
+// handshake registers (Z80_TO_PICO_DATA/FLAG etc, see rom/sharp-mz80k/pico-xb80.asm)
 // and the FD ROM shadow can be decoded by raw 16-bit address. If the Z80
 // side moves to IN/OUT (IOREQ) for the handshake instead of LD (nn) (MREQ),
 // this table only needs to cover the 8-bit I/O port space (<=256 entries)

@@ -11,7 +11,7 @@ build:
 	$(SJASMPLUS) pico-xb80.asm --lst --raw=$(ROM_DIR)/mz80kfdif.rom
 
 run: build
-	$(MAME) mz80k -window -rompath ../../mame/roms
+	$(MAME) mz80k -window -rompath ../../mame/roms -cfg_directory "$(CURDIR)/../../mame/cfg"
 
 build-pico:
 	$(SJASMPLUS) pico-xb80.asm --lst --raw=$(ROM_DIR)/pico_xb80.rom
@@ -26,7 +26,7 @@ run-pico: build-pico
 	cp "$(CURDIR)/$(ROM_DIR)/pico_xb80.rom" "$$TMP_ROMS/mz80k/mz80kfdif.rom"; \
 	PICO_ROM_PATH="$(CURDIR)/$(ROM_DIR)/pico_xb80.rom" \
 	PICO_SDCARD_DIR="$(CURDIR)/../../samples/sharp-mz80k" \
-	$(MAME) mz80k -window -rompath "$$TMP_ROMS" -autoboot_script "$(CURDIR)/../../tools/pico_emu.lua"; \
+	$(MAME) mz80k -window -rompath "$$TMP_ROMS" -cfg_directory "$(CURDIR)/../../mame/cfg" -autoboot_script "$(CURDIR)/../../tools/pico_emu.lua"; \
 	rm -rf "$$TMP_ROMS"
 
 # Headless MAME integration test: exercises FD menu, cursor, Save (V), and Exit (Q)
@@ -89,7 +89,7 @@ test-pico: build-pico
 	'    end' \
 	'end' > "$$TMP_DIR/test.lua"; \
 	PICO_ROM_PATH="$(CURDIR)/$(ROM_DIR)/pico_xb80.rom" PICO_SDCARD_DIR="$$TMP_DIR/sdcard" PICO_TEST_LUA="$$TMP_DIR/test.lua" \
-	$(MAME) mz80k -video none -sound none -rompath "$$TMP_DIR/roms" \
+	$(MAME) mz80k -video none -sound none -rompath "$$TMP_DIR/roms" -cfg_directory "$(CURDIR)/../../mame/cfg" \
 	-autoboot_script "$(CURDIR)/../../tools/pico_emu.lua" -nothrottle -seconds_to_run $(SECONDS); \
 	ls -la "$$TMP_DIR/sdcard/"; \
 	rm -rf "$$TMP_DIR"

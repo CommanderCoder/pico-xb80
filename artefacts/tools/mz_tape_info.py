@@ -81,7 +81,7 @@ PATCHED_CALLS = [
 ]
 
 # These are the calls to the monitor ROM's tape routines (0021H-002DH) that
-# filehandle_patch.py redirects into FD_rom.s. If these are found, it indicates
+# filehandle_patch.py redirects into rom/sharp-mz80k/pico-xb80.asm. If these are found, it indicates
 # that the patch has not been applied.
 FILECALLS = [
     bytes([0xCD, 0x21, 0x00]), 

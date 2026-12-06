@@ -20,7 +20,7 @@ local PICO_TO_Z80_DATA = 0xFFFC
 local PICO_TO_Z80_FLAG = 0xFFFD
 local PICO_READY       = 0xA5
 
--- Protocol command codes (matching reference/FD_rom.s)
+-- Protocol command codes (matching rom/sharp-mz80k/pico-xb80.asm)
 local CMD_SAVE      = 0x80
 local CMD_LOADNAME  = 0x81
 local CMD_MSHED     = 0x91

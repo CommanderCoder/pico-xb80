@@ -7,7 +7,7 @@
 #include "ff.h"
 #include "fatfs_interface.h"
 #include "xb_interface/xb_if.h"
-#include "FD_rom.h"
+#include "pico-xb80-rom.h"
 #include "pico-xb80.h"
 
 // PORTO at 0xE000 is the decoder which
@@ -20,7 +20,7 @@
 // (128 bytes per sector)
 
 // *FD does the equivalent by loading and running 0000.mzf (see FDBOOT in
-// FD_rom.s). *FDF opens the file menu and *FDS saves a memory block.
+// rom/sharp-mz80k/pico-xb80.asm). *FDF opens the file menu and *FDS saves a memory block.
 
 char m_name_copy[130]; // includes path
 unsigned long m_lop=128;
@@ -1747,11 +1747,11 @@ void SharpMZ_initialise()
     // Initialise the FD Rom
     const int fd_rom_start = 0xF000;
 
-    assert(fd_rom_size <= 0x0ff9); // Cannot drift into the bytes used for the SD card interface (0xFFFA-0xFFFF)
+    assert(pico_xb80_rom_size <= 0x0ff9); // Cannot drift into the bytes used for the SD card interface (0xFFFA-0xFFFF)
     // initialise the shadow memory
     for (int i = 0; i < EB_BUFFER_LENGTH; i++) {
-        if (i >= fd_rom_start && i < fd_rom_start + fd_rom_size) {
-            eb_set(i, fd_rom_data[i-fd_rom_start]); // data byte in lower 8 bits
+        if (i >= fd_rom_start && i < fd_rom_start + pico_xb80_rom_size) {
+            eb_set(i, pico_xb80_rom_data[i-fd_rom_start]); // data byte in lower 8 bits
         } else {
             eb_set(i, 0); // default to 0 
         }

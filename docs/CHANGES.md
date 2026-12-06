@@ -1,6 +1,6 @@
 # Changes
 
-Bringing `sharp-mz80k/FD_rom.s` into line with `OPERATING.md`.
+Bringing `rom/sharp-mz80k/pico-xb80.asm` into line with `docs/OPERATING.md`.
 
 `OPERATING.md` was treated as the specification throughout. Where the ROM and the
 document disagreed, the ROM was changed; the document was only edited where it
@@ -36,7 +36,7 @@ of `OPERATING.md` was updated to match.
 
 ---
 
-## `sharp-mz80k/FD_rom.s`
+## `rom/sharp-mz80k/pico-xb80.asm`
 
 ### Monitor command line — all of this was missing
 
@@ -131,11 +131,11 @@ so the selected file is looked up directly.
   first column) instead of re-parsing a line that is not there and looping forever.
 - Dropped the unused `STCMD` wrapper and the write-only `FILE_COUNT` variable.
 - `ENT1`–`ENT5` remain at `0xF004`, `0xF007`, `0xF00A`, `0xF00D` and `0xF010` —
-  verified against the addresses `sharp-mz80k/tools/filehandle_patch.py` patches in.
+  verified against the addresses `tools/filehandle_patch.py` patches in.
 
 ---
 
-## `sharp-mz80k/sharp_mz.cpp`
+## `firmware/targets/sharp-mz80k/sharp_mz.cpp`
 
 ### Wrong directory on four handlers — fixed
 
@@ -267,7 +267,7 @@ that already matches its own SD filename is not reported as a collision with its
 
 IBF names are not unique, and duplicates are common in practice — a patched `_FD` build
 keeps the same header name as the original it came from. Three of the seven distinct
-IBF names in `sharp-mz80k/mzFiles/` are duplicated for exactly this reason.
+IBF names in `samples/sharp-mz80k/` are duplicated for exactly this reason.
 
 Left alone that is dangerous: the second file of a pair is unreachable by name, so a
 menu delete or rename aimed at it would silently act on the first instead.
@@ -366,7 +366,7 @@ data sector of the item `f_readdir()` just returned, straight from that cluster:
 disk read, no directory walk. Both additions are marked `pico-xb80 extension` in the
 source so they can be carried across a FatFs upgrade.
 
-### `pico-xb80.cpp`
+### `firmware/pico-xb80.cpp`
 
 `establishFileList()` reads each header through `f_readhead()` instead of
 `f_open()`/`f_read()`/`f_close()`. Files shorter than a header (`fsize <
@@ -374,7 +374,7 @@ IBF_NAME_OFFSET + IBF_NAME_MAX`) and empty files take the existing "no usable he
 fallback, as before. The scan is now one read per file plus the directory itself:
 about 190 reads for 157 files, roughly 3 s.
 
-### `sharp-mz80k/FD_rom.s`
+### `rom/sharp-mz80k/pico-xb80.asm`
 
 `GET_PAGE` no longer sends `SD_FILECOUNT` — which triggers the Pico rescan — on every
 page it builds. The count is held in a new `FILE_TOTAL` (`0CB2BH`) and refreshed by
@@ -401,7 +401,7 @@ behind a 40 s scan.
 The bus timing itself is untouched. The handshake was made tolerant of it instead:
 
 - **`PICO_READY` (0xA5) replaces 1** as the PICO's "byte ready" flag value, in
-  `xb_if.c` and `FD_rom.s`. `RCVBYTE` now waits for exactly that value. A flag that
+  `xb_if.c` and `pico-xb80.asm`. `RCVBYTE` now waits for exactly that value. A flag that
   is neither 0 nor `PICO_READY` can only be a mis-captured clear of the Z80's own,
   so `RCVBYTE` rewrites the 0 instead of consuming a stale byte.
 - **`CLEAR_PICO_FLAG`** writes the 0, reads it back and repeats until it reads 0 (or
@@ -538,13 +538,13 @@ verbatim from the Z80.
 - `sjasmplus` assembles clean: 0 errors, 0 warnings.
 - Full Pico firmware links clean via `ninja`.
 - ROM is 3181 bytes against the 4089-byte limit asserted in `SharpMZ_initialise()`.
-- Entry point addresses checked byte-for-byte in the generated `FD_rom.h` against
+- Entry point addresses checked byte-for-byte in the generated `pico-xb80-rom.h` against
   `filehandle_patch.py`.
 - Every ROM/Pico exchange was traced by hand against the handler in `sharp_mz.cpp` —
   byte counts and status-byte ordering for save, load, astart, delete, rename, copy,
   dump, file count and file info.
 - The header-parsing logic was run against the real `.mzf` files in
-  `sharp-mz80k/mzFiles/`, and returns sensible IBF names and type bytes for all ten.
+  `samples/sharp-mz80k/`, and returns sensible IBF names and type bytes for all ten.
 - The duplicate-tagging pass was run over the same ten files: all ten listed names come
   out unique, and the longest is 17 characters — exactly what the widened field holds.
 

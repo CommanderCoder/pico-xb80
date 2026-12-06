@@ -45,7 +45,7 @@ Z80 assembly file-browser menu for the **Sharp MZ-80K**, assembled as an FD inte
 
 ## Architecture & Conventions
 - Use **standard Zilog Z80 mnemonics** compatible with `sjasmplus`.
-- Follow the 3-layer design in `mz80k-file-browser-spec.md`:
+- Follow the 3-layer design in `../../docs/mz80k-file-browser-spec.md`:
   1. **Layer 1 (`QUERY_TOTAL` / `FETCH_ENTRY`)**: Returns live entry count and copies one 32-byte record into `WORKING_STORE` (currently backed by `STATIC_TABLE` at `0F200H`; future SD-card peripheral I/O).
   2. **Layer 2 (`GET_PAGE`)**: Caches 16 entries (`ROWS_PER_PAGE = 16`) in `PAGE_BUFFER`; setting `CACHED_PAGE = 0FFH` invalidates the cache.
   3. **Layer 3 (UI)**: `W`/`S` move cursor, `A`/`D` page left/right, `O` opens selected entry.

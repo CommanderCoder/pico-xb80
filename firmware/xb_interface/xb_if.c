@@ -19,7 +19,7 @@
 #define PICO_TO_Z80_FLAG     0xFFFD
 
 // Flag value that announces a byte in PICO_TO_Z80_DATA. Must match PICO_READY
-// in sharp-mz80k/FD_rom.s. It must not be 1: the Z80 clears this flag by
+// in rom/sharp-mz80k/pico-xb80.asm. It must not be 1: the Z80 clears this flag by
 // writing 0, but a Z80 write can occasionally be captured with the data from
 // the following bus cycle (see xb_if.pio). This can leave an opcode byte in
 // the flag. CLEAR_PICO_FLAG treats a confirmed value other than 0 or
@@ -560,7 +560,7 @@ static void eb_setup_dma_write(void)
 
 void xb_if_comms_init()
 {
-    // Mirror of the Z80's COMMS_INIT (FD_rom.s): the Z80 clears Z80_TO_PICO_FLAG
+    // Mirror of the Z80's COMMS_INIT (rom/sharp-mz80k/pico-xb80.asm): the Z80 clears Z80_TO_PICO_FLAG
     // and then waits for PICO_TO_Z80_FLAG to clear. Wait for its side to be
     // empty, then mark ours empty.
     _DEBUG("Waiting for empty recv mailbox from Z80...\n");

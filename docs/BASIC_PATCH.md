@@ -46,7 +46,7 @@ Need to patch every program. The first of these is naturally BASIC.  To patch BA
  0xcd, 0x2D, 0x00 _with_ 0xcd, 0x10, 0xf0
 
 
-# Monitor ROM patch for FD_rom1.s
+# Monitor ROM patch for pico-xb80.asm
 
 If you feel patching the ROM would be best, thus works for ALL existing Sharp programs then 
 you replace the code at these locations to jump to the routines in the FD rom.
