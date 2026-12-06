@@ -61,10 +61,6 @@ char upper(char c){
 #define FILECOPY_IDX 0xA6
 #define ASTART_IDX 0xA7
 
-#ifdef FDD_DIAG
-#define MAILBOX_DIAG 0xAF // *FDD wiring test - no SD card needed
-#endif
-
 
 
 typedef unsigned char byte;
@@ -1542,61 +1538,6 @@ void boot(void){
 
 
 
-#ifdef FDD_DIAG
-// *FDD - wiring test, the PICO half of FDDIAG in FD_rom.s: an ack (0x00),
-// then 256 round trips of (receive b, send ~b). The Z80 sends 0, FF, FE ... 01.
-//
-// Before each reply the PICO spends DIAG_BUSY_US printing over USB. Poor
-// wiring or grounding only showed up while the PICO was busy running varied
-// code from flash - with it idle, a ribbon with one ground wire passed - so
-// the Z80 is left polling the mailbox through that activity. Every handshake
-// is timed, so if the Z80 gives up this returns to the command loop instead
-// of waiting forever. The late-cycle flags from xb_if.pio are reported at
-// the end.
-#define DIAG_TIMEOUT_US 3000000
-#define DIAG_BUSY_US 2000
-
-static void mailbox_diag()
-{
-  unsigned errors = 0;
-  uint8_t first_exp = 0, first_got = 0;
-
-  xb_if_late_flags(true);
-  if (!xb_if_sndbyte_timeout(0x00, DIAG_TIMEOUT_US)) {
-    println("DIAG: ack not taken");
-    return;
-  }
-
-  for (int i = 0; i < 256; i++) {
-    int b = xb_if_recbyte_timeout(DIAG_TIMEOUT_US);
-    if (b < 0) {
-      _DEBUG("\nDIAG: no byte at %d\n", i);
-      return;
-    }
-    uint8_t exp = (uint8_t)(256 - i);
-    if (b != exp) {
-      if (errors == 0) { first_exp = exp; first_got = (uint8_t)b; }
-      errors++;
-    }
-
-    absolute_time_t until = make_timeout_time_us(DIAG_BUSY_US);
-    while (!time_reached(until)) putchar('.');
-    putchar('\n');
-
-    if (!xb_if_sndbyte_timeout((uint8_t)~b, DIAG_TIMEOUT_US)) {
-      _DEBUG("DIAG: reply %d not taken\n", i);
-      return;
-    }
-  }
-
-  uint32_t late = xb_if_late_flags(true);
-  _DEBUG("DIAG: complete, %u bytes from the Z80 out of sequence", errors);
-  if (errors) _DEBUG(" (first: expected %02X got %02X)", first_exp, first_got);
-  _DEBUG(", late cycles: reads %s, writes %s\n",
-         (late & 1) ? "LATE" : "ok", (late & 2) ? "LATE" : "ok");
-}
-#endif // FDD_DIAG
-
 // --- Main Init Function ---
 
 void mzcmd_init()
@@ -1613,15 +1554,7 @@ void mzcmd_commandwait()
   // _DEBUG("\ncmd: ");
   byte cmd = xb_if_recbyte(); // waits for command byte
   // _DEBUG("0x%02X\n",cmd);
-#ifdef FDD_DIAG
-  if (cmd == MAILBOX_DIAG)
-  {
-    // Ahead of the SD check: the mailbox can be tested without a card
-    println("MAILBOX DIAGNOSTIC");
-    mailbox_diag();
-    return;
-  }
-#endif
+
   if (sd_missing == false)
   {
     switch (cmd)

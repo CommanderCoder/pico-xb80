@@ -184,26 +184,6 @@ If you enter a number other than hexadecimal and press the ENTER key, the system
 
 `*FDW 1200 12 34 5/` (Written up to 12 34)
 
-> FDD
-
-Tests the wiring between the MZ-80K and the PICO. No SD card is needed.
-
-`*FDD` is only present in firmware built with the `FDD_DIAG` option (`cmake -DFDD_DIAG=ON`). It is left out by default to save ROM space, and a normal build answers `*FDD` as an unknown command.
-
-| Test | Checks |
-|---|---|
-| RAM FFFA / FFFC / FFFD | Each mailbox byte holds what the Z80 writes, over 1024 values. This checks the data lines with no PICO involvement |
-| ECHO | 256 round trips through the PICO, which returns each byte inverted. The PICO keeps itself busy while the Z80 waits, because that is when poor wiring shows up |
-
-Each test shows `OK` or `ERR count W=expected R=read`. The last line counts problems over the whole run, and both counts should be 0000:
-
-- `BAD`: writes that did not land as written
-- `GHOST`: reads that the very next read contradicted
-
-Steady counts, or any `ERR`, mean the bus is unreliable. Check the ground wiring between the MZ-80K and the board first. `ECHO ERR 0001 W=00 R=F4` means the PICO firmware is too old to run the test.
-
-If the PICO stops answering, the test shows `TIMEOUT` with the echo count and the four mailbox bytes FFFA-FFFD, and then stops. The PICO gives up a few seconds later and logs what it was waiting for on the USB serial port.
-
 # MZ700
 
     There is no support for MZ700 yet.

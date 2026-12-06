@@ -457,11 +457,6 @@ Once the fault was fixed, it was cut down to what finds poor wiring and groundin
 
 `MAILBOX_DIAG` is dispatched before the `sd_missing` check, so no card is needed.
 
-All of `*FDD` is behind the CMake option `FDD_DIAG`, which is off by default. Turning it
-on passes `-DFDD_DIAG` to sjasmplus (`IFDEF FDD_DIAG` in `FD_rom.s`) and defines
-`FDD_DIAG` for the PICO code (`mailbox_diag()`, the timed send/receive and
-`xb_if_late_flags()`). The default ROM ends at `FCAB`; with the test it ends at `FEA8`.
-
 ### What it found
 
 - **Fault-free without load.** All steps passed with every counter at 0.
