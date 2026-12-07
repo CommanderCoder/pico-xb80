@@ -1,10 +1,14 @@
 # pico-xb80
 
-pico-xb80 is a small expansion-bus interface for 1970s and 1980s desktop machines, designed to allow a Raspberry Pi Pico 2 board to present an SD card-backed storage device to a Sharp MZ80K system.
+pico-xb80 is a small expansion-bus interface for 1970s and 1980s desktop machines, designed to allow an Olimex Pico2-XXL (with a Raspberry Pi RP2350B on board) to present an SD card-backed storage device to a Sharp MZ80K system.
 
 https://youtu.be/xSwXQkPeJl4?si=bnu4Bi942s_XvJiR
 
-[![Short Video of the pico-xb80](http://img.youtube.com/vi/xSwXQkPeJl4/0.jpg)](http://www.youtube.com/watch?v=xSwXQkPeJl4?si=bnu4Bi942s_XvJiR "pico-xb80 on Sharp MZ80K")
+[![Work in progress video of the pico-xb80](http://img.youtube.com/vi/xSwXQkPeJl4/0.jpg)](http://www.youtube.com/watch?v=xSwXQkPeJl4?si=bnu4Bi942s_XvJiR "raw Olimex Pico2-XXL on Sharp MZ80K")
+
+[![Final pico-xb80 board](http://img.youtube.com/vi/f944Tc3zUCA/0.jpg)](https://youtu.be/f944Tc3zUCA?si=lhfQqXNThU-dmZ9w&t=33 "pico-xb80 connected to Sharp MZ80K")
+
+
 
 ## Supported hardware
 
@@ -18,11 +22,11 @@ Possible future targets with additional effort:
 
 ## What it does
 
-The project uses a Pico 2 board and an SD card to provide a file system to the Sharp MZ80K through the expansion bus. A small monitor ROM extension and host-side software allow the machine to access files stored on an SD card in a way that is compatible with the existing monitor and tape-handling model.
+The project uses an Olimex Pico2-XXL (with a Raspberry Pi RP2350B on board) and an SD card to provide a file system to the Sharp MZ80K through the expansion bus. A small monitor ROM extension and host-side software allow the machine to access files stored on an SD card in a way that is compatible with the existing monitor and tape-handling model.
 
 The software stack includes:
 
-* SD card interface support for the Pico 2 board configuration used here, over hardware SPI where the wiring allows it and bit-banged 1-bit native SD mode otherwise
+* SD card interface support for the Olimex Pico2-XXL board configuration used here, over hardware SPI where the wiring allows it and bit-banged 1-bit native SD mode otherwise
 * `fatfs` by ChaN
 * a custom expansion-bus implementation using the Pico PIO and DMA subsystems
 * Sharp MZ80K-specific glue logic and ROM support for monitor commands such as `*FD`
@@ -31,7 +35,7 @@ The software stack includes:
 
 Off-the-shelf components are used to keep the project accessible and inexpensive.
 
-* Raspberry Pi Pico 2 / RP2350B mounted on an [Olimex Pico2-XXL](https://www.olimex.com/Products/RaspberryPi/PICO/PICO2-XXL/open-source-hardware)
+* [Olimex Pico2-XXL](https://www.olimex.com/Products/RaspberryPi/PICO/PICO2-XXL/open-source-hardware) (with a Raspberry Pi RP2350B on board)
 * SD card socket mounted on the board
 * Ribbon cable and jumper wires to connect the bus to the computer
   * Sharp MZ80K uses a [50-way ribbon cable](https://www.google.com/search?q=50+way+ribbon+cable)

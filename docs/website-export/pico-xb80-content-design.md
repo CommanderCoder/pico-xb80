@@ -9,7 +9,7 @@
 ## 1. Page Metadata
 
 - **Title:** `Pico-XB80 — SD Card & Expansion Bus Interface for Sharp MZ-80K`
-- **Meta Description:** `Open-hardware SD card storage and expansion-bus interface for the Sharp MZ-80K, powered by a Raspberry Pi Pico 2 (RP2350B) on an Olimex Pico2-XXL.`
+- **Meta Description:** `Open-hardware SD card storage and expansion-bus interface for the Sharp MZ-80K, powered by an Olimex Pico2-XXL (with a Raspberry Pi RP2350B on board).`
 - **Machine Badge / Tag:** `SHARP MZ-80K`
 - **Status:** `Built & Tested (Unbuffered PCB)`
 
@@ -18,7 +18,7 @@
 ## 2. Hero / Introduction Copy
 
 - **Headline:** `Pico-XB80`
-- **Subtitle:** `An SD card storage interface for the Sharp MZ-80K, powered by a Raspberry Pi Pico 2 (RP2350B).`
+- **Subtitle:** `An SD card storage interface for the Sharp MZ-80K, powered by an Olimex Pico2-XXL (with a Raspberry Pi RP2350B on board).`
 - **Intro Paragraph:**
   `Pico-XB80 connects an Olimex Pico2-XXL board directly to the Sharp MZ-80K 50-way expansion bus through a passive, unbuffered adapter PCB and ribbon cable. Using the RP2350's PIO and DMA subsystems, it presents an SD-backed ROM and mailbox at 0xF000–0xFFFF so you can boot, browse, load, and save .mzf programs in seconds without a cassette deck.`
 - **Demo Video Link:**
@@ -137,7 +137,7 @@ All filenames use the internal **IBF filename** (max 16 characters), falling bac
    ```
    *(Requires Raspberry Pi Pico SDK 2.2.0 and `sjasmplus` at `tools/sjasmplus`.)*
 
-3. **Flash the Pico 2**
+3. **Flash the Olimex Pico2-XXL**
    - Hold the `BOOT` button while connecting USB, then copy `build/pico-xb80.uf2` (or flash via VS Code / `picotool`).
 
 4. **Serial Debug Output (`minicom`)**
