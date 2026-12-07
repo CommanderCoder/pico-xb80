@@ -1,0 +1,5 @@
+Comment,Designator,Footprint,Quantity,LCSC Part #
+"2x25 (50-way) shrouded IDC box header, 2.54mm pitch, straight, through-hole",XB80,IDC-Header_2x25_P2.54mm_Vertical,1,
+"100nF 50V X7R ceramic capacitor, 0805",C1,C_0805_2012Metric,1,
+"2x20 female pin socket, 2.54mm pitch, straight, through-hole","EXT1,EXT2",PinSocket_2x20_P2.54mm_Vertical,2,
+"74LVC541A octal buffer, SOIC-20 wide (7.5mm)",U1,SOIC-20W_7.5x12.8mm_P1.27mm,1,

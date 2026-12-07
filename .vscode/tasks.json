@@ -97,6 +97,37 @@
             "windows": {
                 "command": "${env:USERPROFILE}/.pico-sdk/openocd/0.12.0+dev/openocd.exe",
             }
+        },
+        {
+            "label": "Build FD ROM",
+            "type": "process",
+            "command": "make",
+            "args": [
+                "-C",
+                "${workspaceFolder}/rom/sharp-mz80k",
+                "build-pico"
+            ],
+            "group": "build",
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated"
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "Run FD ROM in MAME",
+            "type": "process",
+            "command": "make",
+            "args": [
+                "-C",
+                "${workspaceFolder}/rom/sharp-mz80k",
+                "run-pico"
+            ],
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated"
+            },
+            "problemMatcher": []
         }
     ]
 }

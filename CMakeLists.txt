@@ -39,22 +39,13 @@ pico_sdk_init()
 # Add executable. Default name is the project name, version 0.1
 
 add_executable(pico-xb80 
-    pico-xb80.cpp
-    xb_interface/xb_if.c 
+    firmware/pico-xb80.cpp
+    firmware/xb_interface/xb_if.c 
     ${FATFS_DIR}/ff.c
     ${FATFS_DIR}/ffunicode.c
-    sdcard/sd_card.cpp
-    sharp-mz80k/sharp_mz.cpp
+    firmware/sdcard/sd_card.cpp
+    firmware/targets/sharp-mz80k/sharp_mz.cpp
 )
-
-# *FDD bus wiring test: FDDIAG in FD_rom.s and mailbox_diag() on the PICO.
-# Off by default so it takes no ROM space; configure with -DFDD_DIAG=ON to
-# build it into both the FD ROM and the firmware.
-option(FDD_DIAG "Build the *FDD bus wiring test into the FD ROM and firmware" OFF)
-if(FDD_DIAG)
-    set(ROM_ASM_DEFINES -DFDD_DIAG)
-    target_compile_definitions(pico-xb80 PRIVATE FDD_DIAG=1)
-endif()
 
 pico_set_program_name(pico-xb80 "pico-xb80")
 pico_set_program_version(pico-xb80 "0.1")
@@ -64,24 +55,25 @@ pico_enable_stdio_uart(pico-xb80 0)
 pico_enable_stdio_usb(pico-xb80 1)
 
 # Generate PIO header from .pio file
-pico_generate_pio_header(pico-xb80 ${CMAKE_CURRENT_LIST_DIR}/xb_interface/xb_if.pio)
-pico_generate_pio_header(pico-xb80 ${CMAKE_CURRENT_LIST_DIR}/sdcard/sd_native.pio)
+pico_generate_pio_header(pico-xb80 ${CMAKE_CURRENT_LIST_DIR}/firmware/xb_interface/xb_if.pio)
+pico_generate_pio_header(pico-xb80 ${CMAKE_CURRENT_LIST_DIR}/firmware/sdcard/sd_native.pio)
 
 # Generate ROM data header from assembly file
 set(ROM_ASM_SOURCE 
-    "${CMAKE_CURRENT_LIST_DIR}/sharp-mz80k/FD_rom.s"
+    "${CMAKE_CURRENT_LIST_DIR}/rom/sharp-mz80k/pico-xb80.asm"
     )
-set(ROM_BIN_OUTPUT ${CMAKE_BINARY_DIR}/FD_rom.bin)
-set(ROM_HEADER_OUTPUT ${CMAKE_CURRENT_LIST_DIR}/sharp-mz80k/FD_rom.h)
+set(ROM_BIN_OUTPUT ${CMAKE_BINARY_DIR}/pico_xb80_rom.bin)
+set(ROM_HEADER_OUTPUT ${CMAKE_BINARY_DIR}/generated/pico-xb80-rom.h)
 
 add_custom_command(
     OUTPUT "${ROM_BIN_OUTPUT}" "${ROM_HEADER_OUTPUT}"
     # 1. Set the working directory properly for all commands
-    WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/sharp-mz80k"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/rom/sharp-mz80k"
 
 # 2. Quote paths to tools and outputs so spaces in the project path are safe
-    COMMAND "${CMAKE_CURRENT_LIST_DIR}/sharp-mz80k/tools/sjasmplus" ${ROM_ASM_DEFINES} FD_rom.s --lst --raw=${ROM_BIN_OUTPUT}
-    COMMAND python3 "${CMAKE_CURRENT_LIST_DIR}/sharp-mz80k/tools/bin2header.py" "${ROM_BIN_OUTPUT}" "${ROM_HEADER_OUTPUT}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/generated"
+    COMMAND "${CMAKE_CURRENT_LIST_DIR}/tools/sjasmplus" ${ROM_ASM_DEFINES} pico-xb80.asm --lst=${CMAKE_BINARY_DIR}/pico-xb80.lst --raw=${ROM_BIN_OUTPUT}
+    COMMAND python3 "${CMAKE_CURRENT_LIST_DIR}/tools/bin2header.py" "${ROM_BIN_OUTPUT}" "${ROM_HEADER_OUTPUT}"
     
 # 3. Quote the list variable so CMake expands it correctly
     DEPENDS ${ROM_ASM_SOURCE}
@@ -102,8 +94,9 @@ target_link_libraries(pico-xb80
 
 # Add the standard include files to the build
 target_include_directories(pico-xb80 PRIVATE
-        ${CMAKE_CURRENT_LIST_DIR}
-        ${CMAKE_CURRENT_LIST_DIR}/sdcard
+        ${CMAKE_CURRENT_LIST_DIR}/firmware
+        ${CMAKE_CURRENT_LIST_DIR}/firmware/sdcard
+        ${CMAKE_BINARY_DIR}/generated
         ${FATFS_DIR}
 )
 

@@ -1,10 +1,14 @@
 # pico-xb80
 
-pico-xb80 is a small expansion-bus interface for 1970s and 1980s desktop machines, designed to allow a Raspberry Pi Pico 2 board to present an SD card-backed storage device to a Sharp MZ80K system.
+pico-xb80 is a small expansion-bus interface for 1970s and 1980s desktop machines, designed to allow an Olimex Pico2-XXL (with a Raspberry Pi RP2350B on board) to present an SD card-backed storage device to a Sharp MZ80K system.
 
 https://youtu.be/xSwXQkPeJl4?si=bnu4Bi942s_XvJiR
 
-[![Short Video of the pico-xb80](http://img.youtube.com/vi/xSwXQkPeJl4/0.jpg)](http://www.youtube.com/watch?v=xSwXQkPeJl4?si=bnu4Bi942s_XvJiR "pico-xb80 on Sharp MZ80K")
+[![Work in progress video of the pico-xb80](http://img.youtube.com/vi/xSwXQkPeJl4/0.jpg)](http://www.youtube.com/watch?v=xSwXQkPeJl4?si=bnu4Bi942s_XvJiR "raw Olimex Pico2-XXL on Sharp MZ80K")
+
+[![Final pico-xb80 board](http://img.youtube.com/vi/f944Tc3zUCA/0.jpg)](https://youtu.be/f944Tc3zUCA?si=lhfQqXNThU-dmZ9w&t=33 "pico-xb80 connected to Sharp MZ80K")
+
+
 
 ## Supported hardware
 
@@ -18,11 +22,11 @@ Possible future targets with additional effort:
 
 ## What it does
 
-The project uses a Pico 2 board and an SD card to provide a file system to the Sharp MZ80K through the expansion bus. A small monitor ROM extension and host-side software allow the machine to access files stored on an SD card in a way that is compatible with the existing monitor and tape-handling model.
+The project uses an Olimex Pico2-XXL (with a Raspberry Pi RP2350B on board) and an SD card to provide a file system to the Sharp MZ80K through the expansion bus. A small monitor ROM extension and host-side software allow the machine to access files stored on an SD card in a way that is compatible with the existing monitor and tape-handling model.
 
 The software stack includes:
 
-* SD card interface support for the Pico 2 board configuration used here, over hardware SPI where the wiring allows it and bit-banged 1-bit native SD mode otherwise
+* SD card interface support for the Olimex Pico2-XXL board configuration used here, over hardware SPI where the wiring allows it and bit-banged 1-bit native SD mode otherwise
 * `fatfs` by ChaN
 * a custom expansion-bus implementation using the Pico PIO and DMA subsystems
 * Sharp MZ80K-specific glue logic and ROM support for monitor commands such as `*FD`
@@ -31,7 +35,7 @@ The software stack includes:
 
 Off-the-shelf components are used to keep the project accessible and inexpensive.
 
-* Raspberry Pi Pico 2 / RP2350B mounted on an [Olimex Pico2-XXL](https://www.olimex.com/Products/RaspberryPi/PICO/PICO2-XXL/open-source-hardware)
+* [Olimex Pico2-XXL](https://www.olimex.com/Products/RaspberryPi/PICO/PICO2-XXL/open-source-hardware) (with a Raspberry Pi RP2350B on board)
 * SD card socket mounted on the board
 * Ribbon cable and jumper wires to connect the bus to the computer
   * Sharp MZ80K uses a [50-way ribbon cable](https://www.google.com/search?q=50+way+ribbon+cable)
@@ -54,7 +58,7 @@ The project is built and developed with:
 
 The repository includes support for:
 
-* [sjasmplus](https://github.com/z00m128/sjasmplus) for assembling Z80 code into machine-code binaries. The build expects it at `sharp-mz80k/tools/sjasmplus`
+* [sjasmplus](https://github.com/z00m128/sjasmplus) for assembling Z80 code into machine-code binaries. The build expects it at `tools/sjasmplus`
 * `bin2header.py` to convert binary output into a C header suitable for inclusion in the Pico firmware
 
 ## Utility tools
@@ -67,13 +71,13 @@ The project includes a small set of helper scripts for working with Sharp MZ80K 
 * `dedupe_ibf_names.py` — gives files that share an IBF name a name of their own, built from their SD filename (`OTHELLO-KNIGHTS-80K-01.mzf` becomes `OTHELLO-K-01`). It only shows the changes unless run with `--apply`
 * `rename_ibf.py` — shows or changes the IBF name of one file: `rename_ibf.py FILE [NEWNAME]`. It refuses a name another file in the folder already has unless run with `--force`
 
-All of the tools, `sjasmplus` included, live in `sharp-mz80k/tools`.
+All of the tools, `sjasmplus` included, live in `tools/`.
 
 # Build and upload
 
 ## Wiring
 
-Only the right-hand column of pins is used from EXT1 and EXT2 on the Olimex board.
+Only the right-hand (odd) column of pins is used from EXT1 and EXT2 on the Olimex board, except pin 40 on both headers, which is GND and is tied to ground along with pin 39.
 
 <div style="display: flex; gap: 1rem;">
   <div style="flex: 1;">
@@ -99,7 +103,7 @@ Only the right-hand column of pins is used from EXT1 and EXT2 on the Olimex boar
 | P33 | B8 | NRD |
 | P35 | B6 | NIOREQ |
 | P37 | B4 | NMREQ |
-| P39 | B3 | GND |
+| P39 | A17, B odd pins | GND |
 
   </div>
 
@@ -126,18 +130,32 @@ Only the right-hand column of pins is used from EXT1 and EXT2 on the Olimex boar
 | P33 | A3 | A13 |
 | P35 | A2 | A14 |
 | P37 | A1 | A15 |
-| P39 | nc | |
+| P39 | A17, B odd pins | GND |
 
   </div>
 </div>
 
-![sharp-mz80k-bus-pins](sharp-mz80k/mz80k-bus-pins.png)
+![sharp-mz80k-bus-pins](docs/images/mz80k-bus-pins.png)
 
 ## Building
 
 From the project root:
 
 ```bash
+cmake -S . -B build -G Ninja
+cmake --build build
+```
+
+To clean build outputs (objects, generated PIO/ROM headers, and firmware binaries):
+
+```bash
+cmake --build build --target clean
+```
+
+For a full clean including the CMake cache (for example, after moving or renaming source files):
+
+```bash
+rm -rf build
 cmake -S . -B build -G Ninja
 cmake --build build
 ```
@@ -168,9 +186,53 @@ The helper scripts make this easier:
 
 The board can be powered either from the host laptop USB port or from a standard USB power supply.
 
+## Serial output (`minicom`)
+
+The firmware enables USB serial logging (`pico_enable_stdio_usb(pico-xb80 1)` in `CMakeLists.txt`) for startup messages, SD card file listings, and diagnostic output.
+
+On macOS, the board typically appears as `/dev/tty.usbmodem101`. You can check the exact device name with:
+
+```bash
+ls /dev/tty.usbmodem*
+```
+
+If `minicom` is not installed, install it with Homebrew:
+
+```bash
+brew install minicom
+```
+
+Connect to the board at 115200 baud:
+
+```bash
+minicom -D /dev/tty.usbmodem101 -b 115200
+```
+
+To also save the session output to `minicom.cap`, pass `-C`:
+
+```bash
+minicom -D /dev/tty.usbmodem101 -b 115200 -C minicom.cap
+```
+
+Press `Ctrl-A` followed by `X` to exit `minicom`.
+
+## Testing in MAME
+
+You can test changes to `rom/sharp-mz80k/pico-xb80.asm` in MAME without hardware using the Lua Pico mailbox emulator (`tools/pico_emu.lua`), which backs the SD interface with the sample `.mzf` files in `samples/sharp-mz80k/`.
+
+Requires `mame` on your `$PATH` and `tools/sjasmplus`. From `rom/sharp-mz80k`:
+
+```bash
+make build-pico   # assemble pico-xb80.asm into mame/roms/mz80k/pico_xb80.rom
+make run-pico     # launch windowed MAME with pico_xb80.rom as the FD ROM (type FD at the * prompt)
+make test-pico    # run the headless MAME integration test (FD menu, cursor, Save, Exit)
+```
+
+From the project root, you can run `make -C rom/sharp-mz80k <target>`, or use the **`Build FD ROM`** and **`Run FD ROM in MAME`** VS Code tasks.
+
 # Operating instructions
 
-See [OPERATING.md](OPERATING.md) for instructions on using the interface from the Sharp monitor ROM.
+See [docs/OPERATING.md](docs/OPERATING.md) for instructions on using the interface from the Sharp monitor ROM.
 
 # Reference and acknowledgements
 
