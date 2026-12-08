@@ -76,8 +76,36 @@ struct FileEntry {
 };
 
 // 255 not 256 because FileCount is a count, and not an index, so the maximum index is 254, which is 255 entries in total.
+struct FileCacheEntry {
+  uint64_t fname_hash;
+  FSIZE_t fsize;
+  WORD fdate;
+  WORD ftime;
+  uint8_t attr;
+  char rawname[IBF_NAME_MAX + 1];
+};
+
+static uint64_t hashFilename(const char* s)
+{
+  uint64_t h = 14695981039346656037ULL;
+  while (*s) {
+    h ^= (uint8_t)(*s++);
+    h *= 1099511628211ULL;
+  }
+  return h;
+}
+
 static struct FileEntry FileList[255];
-static uint8_t FileCount = 0; // number of files found
+static uint8_t FileCount = 0;
+
+static struct FileCacheEntry PrevFileList[255];
+static uint8_t PrevFileCount = 0;
+static char PrevRootDir[32] = "";
+
+void invalidateFileListCache(void)
+{
+  PrevFileCount = 0;
+} // number of files found
 
 uint8_t getFileCount(void){
   return FileCount;
@@ -289,6 +317,26 @@ static void disambiguateNames(void)
 
 void establishFileList(const char* rootdir)
 {
+  // Snapshot previous scan so unchanged files skip readHeaderInfo() (f_open/f_read/f_close)
+  if (FileCount > 0 && strcmp(PrevRootDir, rootdir) == 0)
+  {
+    for (uint8_t k = 0; k < FileCount; k++)
+    {
+      PrevFileList[k].fname_hash = hashFilename(FileList[k].fno.fname);
+      PrevFileList[k].fsize = FileList[k].fno.fsize;
+      PrevFileList[k].fdate = FileList[k].fno.fdate;
+      PrevFileList[k].ftime = FileList[k].fno.ftime;
+      PrevFileList[k].attr = FileList[k].attr;
+      memcpy(PrevFileList[k].rawname, FileList[k].rawname, sizeof(PrevFileList[k].rawname));
+    }
+    PrevFileCount = FileCount;
+  }
+  else if (strcmp(PrevRootDir, rootdir) != 0)
+  {
+    PrevFileCount = 0;
+  }
+  snprintf(PrevRootDir, sizeof(PrevRootDir), "%s", rootdir);
+
   // Open root directory
   DIR dir;
   FILINFO fno;
@@ -317,9 +365,27 @@ void establishFileList(const char* rootdir)
         entry->size = entry->load = entry->exec = 0;
         entry->rawname[0] = '\0';
 
+        // Reuse cached header metadata when directory entry matches
+        bool cached = false;
+        const uint64_t fhash = hashFilename(fno.fname);
+        for (uint8_t k = 0; k < PrevFileCount; k++)
+        {
+          const struct FileCacheEntry* p = &PrevFileList[k];
+          if (p->fname_hash == fhash &&
+              p->fsize == fno.fsize &&
+              p->fdate == fno.fdate &&
+              p->ftime == fno.ftime)
+          {
+            entry->attr = p->attr;
+            memcpy(entry->rawname, p->rawname, sizeof(entry->rawname));
+            cached = true;
+            break;
+          }
+        }
+
         // The name to list is the IBF name inside the header, not the SD
         // card filename, so read it back out of the file itself.
-        if (!readHeaderInfo(rootdir, &fno, entry))
+        if (!cached && !readHeaderInfo(rootdir, &fno, entry))
         {
             // No usable header - fall back to the SD name minus ".mzf" so the
             // file is still reachable rather than being listed as blank.
@@ -356,6 +422,7 @@ void establishFileList(const char* rootdir)
   // patch status is left out: it needs every file read in full, and this
   // scan runs while the Z80 waits.
   _DEBUG("%s: %d file(s)\n", rootdir, FileCount);
+#ifdef DEBUG_FILE_LIST
   _DEBUG("%-18s %-14s %7s %7s %7s  %s\n", "Header name", "Type", "Length", "Load", "Exec", "File");
   _DEBUG("----------------------------------------------------------------------------------\n");
   for (uint8_t i = 0; i < FileCount; i++)
@@ -377,6 +444,7 @@ void establishFileList(const char* rootdir)
     _DEBUG("%-18s %-14s %7u  0x%04X  0x%04X  %s\n", e->displayname, type,
            (unsigned)e->size, (unsigned)e->load, (unsigned)e->exec, e->fno.fname);
   }
+#endif
 }
 
 

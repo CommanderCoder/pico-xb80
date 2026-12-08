@@ -718,6 +718,26 @@ void xb_if_sndbyte(uint8_t odata)
     __dmb();
 }
 
+void xb_if_sndblock(const uint8_t *data, uint16_t len)
+{
+    uint32_t spins = 0;
+    while (eb_io_get(PICO_TO_Z80_FLAG_PORT) != 0)
+    {
+        if ((++spins % EB_STALL_THRESHOLD) == 0) {
+            eb_stall_report("STALL in sndblock (waiting for PICO_TO_Z80_FLAG==0)");
+        }
+    }
+
+    for (uint16_t i = 0; i < len; i++)
+    {
+        eb_set(0xFE00 + i, data[i]);
+    }
+    __dmb();
+
+    eb_io_set(PICO_TO_Z80_FLAG_PORT, PICO_READY);
+    __dmb();
+}
+
 
 uint8_t xb_if_recbyte()
 {

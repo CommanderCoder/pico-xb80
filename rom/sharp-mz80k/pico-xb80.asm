@@ -7,7 +7,8 @@
 ;   0F000H        00H byte required by Monitor FD loader
 ;   0F001H        JP INIT (menu entry)
 ;   0F004H-0F010H ENT1-ENT5 jump table for patched BASIC/Monitor tape calls
-;   0F013H-0F7FFH Program code and strings (<= 2 KB)
+;   0F013H-0FDFFH Program code and strings (<= 3.5 KB)
+;   0FE00H-0FFFFH 512-byte read-only burst window for LDIR block loads
 ;   I/O 0F8H-0FBH Pico-XB80 isolated I/O mailbox (hardware / tools/pico_emu.lua)
 ;
 ;   0C800H-0C820H WORKING_STORE (33B)   0C830H-0C94FH PAGE_BUFFER (16*18B)
@@ -47,6 +48,7 @@ Z80_TO_PICO_FLAG EQU 0F9H
 PICO_TO_Z80_DATA EQU 0FAH
 PICO_TO_Z80_FLAG EQU 0FBH
 PICO_READY       EQU 0A5H
+BURST_WINDOW     EQU 0FE00H
 
 WORKING_STORE   EQU 0C800H
 PAGE_BUFFER     EQU 0C830H
@@ -194,17 +196,7 @@ MB_RESET:
 MB_CLEAR_RX:
                 XOR     A
                 OUT     (PICO_TO_Z80_FLAG), A
-                IN      A, (PICO_TO_Z80_FLAG)
-                OR      A
-                RET     Z
-                CP      PICO_READY
-                RET     Z
-                IN      A, (PICO_TO_Z80_FLAG)
-                OR      A
-                RET     Z
-                CP      PICO_READY
-                RET     Z
-                JR      MB_CLEAR_RX
+                RET
 
 MB_TX_BYTE:
                 PUSH    BC
@@ -220,18 +212,14 @@ MB_TX_WAIT:     IN      A, (Z80_TO_PICO_FLAG)
                 RET
 
 MB_RX_BYTE:
-                PUSH    BC
 MB_RX_WAIT:     IN      A, (PICO_TO_Z80_FLAG)
                 CP      PICO_READY
                 JR      NZ, MB_RX_WAIT
-                IN      A, (PICO_TO_Z80_FLAG)
-                CP      PICO_READY
-                JR      NZ, MB_RX_WAIT
                 IN      A, (PICO_TO_Z80_DATA)
-                LD      C, A
-                CALL    MB_CLEAR_RX
-                LD      A, C
-                POP     BC
+                PUSH    AF
+                XOR     A
+                OUT     (PICO_TO_Z80_FLAG), A
+                POP     AF
                 RET
 
 MB_COMMAND:
@@ -327,28 +315,41 @@ MB_RB_ADDCOL:   LD      E, C
                 ADD     HL, DE
                 PUSH    HL
                 POP     IX              ; IX = VRAM cell at cursor
-                LD      B, (IX+0)       ; save original VRAM char
-                LD      C, 00H          ; blink phase
-                LD      DE, (FSIZE)
-                LD      HL, (SADRS)
-MB_RB_LOOP:     LD      A, D
-                OR      E
+                LD      A, (IX+0)       ; save original VRAM char
+                PUSH    AF
+                LD      HL, (FSIZE)     ; HL = remaining bytes
+                LD      DE, (SADRS)     ; DE = destination in Z80 RAM
+MB_RB_LOOP:     LD      A, H
+                OR      L
                 JR      Z, MB_RB_DONE
-                LD      A, E
-                AND     7FH             ; flash eye every 128 bytes
-                JR      NZ, MB_RB_RX
                 LD      A, 00FH         ; 'O' (open eye)
-                BIT     0, C
+                BIT     1, H
                 JR      Z, MB_RB_EYE
                 LD      A, 02AH         ; '-' (closed eye)
 MB_RB_EYE:      LD      (IX+0), A
-                INC     C
-MB_RB_RX:       CALL    MB_RX_BYTE
-                LD      (HL), A
-                INC     HL
-                DEC     DE
+                ; Compute chunk size BC = min(HL, 512), update HL = remaining
+                LD      A, H
+                CP      02H
+                JR      NC, MB_RB_FULL
+                LD      B, H
+                LD      C, L
+                LD      HL, 0000H
+                JR      MB_RB_WAIT
+MB_RB_FULL:     LD      BC, 0200H
+                SUB     02H
+                LD      H, A
+MB_RB_WAIT:     IN      A, (PICO_TO_Z80_FLAG)
+                CP      PICO_READY
+                JR      NZ, MB_RB_WAIT
+                PUSH    HL              ; save remaining bytes
+                LD      HL, BURST_WINDOW
+                LDIR                    ; copy BC bytes to (DE++) at 21 T-states/byte
+                XOR     A
+                OUT     (PICO_TO_Z80_FLAG), A
+                POP     HL
                 JR      MB_RB_LOOP
-MB_RB_DONE:     LD      (IX+0), B       ; restore original VRAM char
+MB_RB_DONE:     POP     AF
+                LD      (IX+0), A       ; restore original VRAM char
                 POP     BC
                 POP     IX
                 RET

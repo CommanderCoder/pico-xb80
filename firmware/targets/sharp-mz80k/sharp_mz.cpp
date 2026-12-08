@@ -180,6 +180,14 @@ public:
     return f_write(&fil, (uint8_t*)buf, btw, bw);
   }
 
+  // read up to btr bytes into buf (returns bytes read, or -1 on error)
+  int read(void* buf, UINT btr) {
+    UINT br = 0;
+    FRESULT res = f_read(&fil, buf, btr, &br);
+    if (res == FR_OK) return (int)br;
+    return -1;
+  }
+
   // read one byte (returns 0 on EOF or error)
   uint8_t readByte() {
     uint8_t byte = 0;
@@ -215,6 +223,7 @@ static int16_t last_loaded_index = -1;
 
 void sdinit(void){
   last_loaded_index = -1;
+  invalidateFileListCache();
   // SD system initialization
   if( !InitSDFatFs() )
   {
@@ -681,15 +690,19 @@ void f_send(const char* f_name_copy)
     // Seek to data section (skip to byte 128)
     current_file.seek(128);
 
-    // Data transmission
-    for (unsigned int lp1 = 0; lp1 < f_length; lp1++)
+    // Data transmission (512-byte burst window at 0xFE00-0xFFFF)
+    uint8_t burst[512];
+    uint32_t rem = f_length;
+    while (rem > 0)
     {
-      byte i_data = current_file.readByte();
-      // uint8_t char_repr = (i_data >= 32 && i_data <= 126) ? i_data : '.'; // printable ASCII or dot
-
-      // _DEBUG("%02x %c\n", i_data, char_repr);
-      xb_if_sndbyte(i_data);
-      // sleep_ms(100);
+      uint16_t chunk = (rem > sizeof(burst)) ? (uint16_t)sizeof(burst) : (uint16_t)rem;
+      int got = current_file.read(burst, chunk);
+      if (got < 0) got = 0;
+      if ((uint16_t)got < chunk) {
+        memset(burst + got, 0, chunk - (uint16_t)got);
+      }
+      xb_if_sndblock(burst, chunk);
+      rem -= chunk;
     }
     
     current_file.close();
@@ -1503,11 +1516,18 @@ void mon_ldata(void){
     _DEBUG("l %u\n", f_length);
     
   
-    // Send data
-    for (unsigned int lp1 = 0; lp1 < f_length; lp1++){
-      
-      uint8_t i_data = current_file.readByte();
-      xb_if_sndbyte(i_data);
+    // Send data (512-byte burst window at 0xFE00-0xFFFF)
+    uint8_t burst[512];
+    uint32_t rem = f_length;
+    while (rem > 0) {
+      uint16_t chunk = (rem > sizeof(burst)) ? (uint16_t)sizeof(burst) : (uint16_t)rem;
+      int got = current_file.read(burst, chunk);
+      if (got < 0) got = 0;
+      if ((uint16_t)got < chunk) {
+        memset(burst + got, 0, chunk - (uint16_t)got);
+      }
+      xb_if_sndblock(burst, chunk);
+      rem -= chunk;
     }
     
     // Update read position
@@ -1573,8 +1593,10 @@ void mzcmd_init()
 {
     // Initialize the SD card physical layer
     sdinit();
-
-
+    if (!sd_missing) {
+        // Pre-warm the file list cache at boot so *FDF opens immediately
+        establishFileList(ROOT_DIR);
+    }
 }
 
 void mzcmd_commandwait()
@@ -1777,7 +1799,7 @@ void SharpMZ_initialise()
     // Initialise the FD Rom
     const int fd_rom_start = 0xF000;
 
-    assert(pico_xb80_rom_size <= 0x1000); // 4KB FD ROM window (0xF000-0xFFFF); mailbox uses IO ports 0xF8-0xFB
+    assert(pico_xb80_rom_size <= 0x0E00); // 0xF000-0xFDFF ROM; 0xFE00-0xFFFF is 512B burst window
     // initialise the shadow memory
     for (int i = 0; i < EB_BUFFER_LENGTH; i++) {
         if (i >= fd_rom_start && i < fd_rom_start + pico_xb80_rom_size) {

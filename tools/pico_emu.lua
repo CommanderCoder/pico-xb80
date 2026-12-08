@@ -45,6 +45,19 @@ local function push_rx_u16(w)
     push_rx((w >> 8) & 0xFF)
 end
 
+local function push_rx_burst(data, total)
+    local pos = 1
+    while pos <= total do
+        local chunk_end = math.min(pos + 511, total)
+        local chunk = data:sub(pos, chunk_end)
+        if #chunk < (chunk_end - pos + 1) then
+            chunk = chunk .. string.rep("\0", (chunk_end - pos + 1) - #chunk)
+        end
+        rx_queue[#rx_queue + 1] = chunk
+        pos = chunk_end + 1
+    end
+end
+
 -- Parse a 128-byte .mzf file into metadata + payload
 local function parse_mzf(path, disk_name)
     local f = io.open(path, "rb")
@@ -209,9 +222,7 @@ local function push_file_payload(entry)
     push_rx_u16(entry.sadrs)
     push_rx_u16(entry.fsize)
     push_rx_u16(entry.exead)
-    for i = 1, entry.fsize do
-        push_rx(entry.body:byte(i) or 0x00)
-    end
+    push_rx_burst(entry.body, entry.fsize)
 end
 
 local function trim_cr_nul(bytes)
@@ -471,12 +482,10 @@ local function handle_byte(b)
         if #save_ctx.words >= 2 then
             local sz = save_ctx.words[1] | (save_ctx.words[2] << 8)
             if mon_open_file then
-                for i = 1, sz do
-                    push_rx(mon_open_file.body:byte(i) or 0x00)
-                end
+                push_rx_burst(mon_open_file.body, sz)
                 push_rx(0x00) -- final status
             else
-                for i = 1, sz do push_rx(0x00) end
+                push_rx_burst("", sz)
                 push_rx(0xF1)
             end
             reset_sm()
@@ -510,6 +519,10 @@ emu.register_frame_done(function()
 
         if #rom_ext > 0 then
             rom_tap = mem:install_read_tap(0xF400, 0xFFFF, "pico_rom_ext", function(offset, data, mem_mask)
+                if offset >= 0xFE00 and type(rx_queue[1]) == "string" then
+                    local bidx = (offset - 0xFE00) + 1
+                    return rx_queue[1]:byte(bidx) or 0x00
+                end
                 local idx = (offset - 0xF400) + 1
                 if idx >= 1 and idx <= #rom_ext then
                     return rom_ext:byte(idx)
@@ -522,7 +535,7 @@ emu.register_frame_done(function()
             if offset == Z80_TO_PICO_FLAG then
                 return 0x00 -- always drained
             elseif offset == PICO_TO_Z80_DATA then
-                return rx_queue[1] or 0x00
+                return (type(rx_queue[1]) == "number") and rx_queue[1] or 0x00
             elseif offset == PICO_TO_Z80_FLAG then
                 return (#rx_queue > 0) and PICO_READY or 0x00
             end

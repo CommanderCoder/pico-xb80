@@ -230,6 +230,8 @@ extern void xb_if_start();
 extern void xb_if_comms_init();
 extern uint8_t xb_if_recbyte();
 extern void xb_if_sndbyte(uint8_t response);
+/// @brief publish up to 512 bytes into the 0xFE00-0xFFFF burst window and signal PICO_READY
+extern void xb_if_sndblock(const uint8_t *data, uint16_t len);
 
 
 #ifdef __cplusplus

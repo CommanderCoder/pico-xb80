@@ -22,6 +22,7 @@ unsigned char asciiToSharp(char c);           // ASCII lower case -> Sharp ASCII
 const char* sharpToAsciiDbg(const char* name); // whole name converted into a static buffer, for _DEBUG
 
 void establishFileList(const char* rootdir="/");
+void invalidateFileListCache(void);
 
 void list_files_local(const char* extension, const char* rootdir="/"); // Diagnostic: Pico-side listing of the .MZF files, run by sdinit() after each mount
 
