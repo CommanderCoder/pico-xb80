@@ -1,11 +1,11 @@
 -- ============================================================================
 -- Pico-XB80 MMIO Mailbox & SD Card Emulator for MAME (mz80k)
 -- ============================================================================
--- Emulates the Sharp MZ-80K <-> Pico-XB80 memory-mapped mailbox at:
---   0xFFFA : Z80_TO_PICO_DATA (write)
---   0xFFFB : Z80_TO_PICO_FLAG (write != 0 to send, cleared to 0 on read)
---   0xFFFC : PICO_TO_Z80_DATA (read)
---   0xFFFD : PICO_TO_Z80_FLAG (read 0xA5 when ready; write 0 to ack/advance)
+-- Emulates the Sharp MZ-80K <-> Pico-XB80 isolated I/O mailbox at:
+--   0xF8 : Z80_TO_PICO_DATA (OUT)
+--   0xF9 : Z80_TO_PICO_FLAG (OUT != 0 to send, IN returns 0 when drained)
+--   0xFA : PICO_TO_Z80_DATA (IN)
+--   0xFB : PICO_TO_Z80_FLAG (IN 0xA5 when ready; OUT 0 to ack/advance)
 --
 -- Backed by .mzf files in ./samples/sharp-mz80k/ (override with PICO_SDCARD_DIR).
 -- Optional: set PICO_TEST_LUA=/path/to/test.lua to run automated checks.
@@ -14,10 +14,10 @@
 local SD_DIR   = os.getenv("PICO_SDCARD_DIR") or "samples/sharp-mz80k"
 local ROM_PATH = os.getenv("PICO_ROM_PATH") or "mame/roms/mz80k/pico_xb80.rom"
 
-local Z80_TO_PICO_DATA = 0xFFFA
-local Z80_TO_PICO_FLAG = 0xFFFB
-local PICO_TO_Z80_DATA = 0xFFFC
-local PICO_TO_Z80_FLAG = 0xFFFD
+local Z80_TO_PICO_DATA = 0xF8
+local Z80_TO_PICO_FLAG = 0xF9
+local PICO_TO_Z80_DATA = 0xFA
+local PICO_TO_Z80_FLAG = 0xFB
 local PICO_READY       = 0xA5
 
 -- Protocol command codes (matching rom/sharp-mz80k/pico-xb80.asm)
@@ -484,7 +484,7 @@ local function handle_byte(b)
     end
 end
 
--- Install MAME bus taps on 0xFFFA..0xFFFD and 0xF400..0xF7FF (keep refs to prevent GC)
+-- Install MAME bus taps on IO 0xF8..0xFB and ROM 0xF400..0xFFFF (keep refs to prevent GC)
 local taps_installed = false
 local rd_tap, wr_tap, rom_tap
 local rom_ext = ""
@@ -494,7 +494,7 @@ local function load_rom_ext()
     local all = f:read("*all")
     f:close()
     if all and #all > 1024 then
-        rom_ext = all:sub(1025, 4089) -- 0xF400..0xFFF9 (below 0xFFFA mailbox)
+        rom_ext = all:sub(1025, 4096) -- 0xF400..0xFFFF
     end
 end
 
@@ -506,9 +506,10 @@ emu.register_frame_done(function()
         scan_sdcard()
         load_rom_ext()
         local mem = manager.machine.devices[":maincpu"].spaces["program"]
+        local io  = manager.machine.devices[":maincpu"].spaces["io"]
 
         if #rom_ext > 0 then
-            rom_tap = mem:install_read_tap(0xF400, 0xFFF9, "pico_rom_ext", function(offset, data, mem_mask)
+            rom_tap = mem:install_read_tap(0xF400, 0xFFFF, "pico_rom_ext", function(offset, data, mem_mask)
                 local idx = (offset - 0xF400) + 1
                 if idx >= 1 and idx <= #rom_ext then
                     return rom_ext:byte(idx)
@@ -517,7 +518,7 @@ emu.register_frame_done(function()
             end)
         end
 
-        rd_tap = mem:install_read_tap(Z80_TO_PICO_DATA, PICO_TO_Z80_FLAG, "pico_mb_rd", function(offset, data, mem_mask)
+        rd_tap = io:install_read_tap(Z80_TO_PICO_DATA, PICO_TO_Z80_FLAG, "pico_mb_rd", function(offset, data, mem_mask)
             if offset == Z80_TO_PICO_FLAG then
                 return 0x00 -- always drained
             elseif offset == PICO_TO_Z80_DATA then
@@ -528,7 +529,7 @@ emu.register_frame_done(function()
             return data
         end)
 
-        wr_tap = mem:install_write_tap(Z80_TO_PICO_DATA, PICO_TO_Z80_FLAG, "pico_mb_wr", function(offset, data, mem_mask)
+        wr_tap = io:install_write_tap(Z80_TO_PICO_DATA, PICO_TO_Z80_FLAG, "pico_mb_wr", function(offset, data, mem_mask)
             if offset == Z80_TO_PICO_DATA then
                 z2p_data = data & 0xFF
             elseif offset == Z80_TO_PICO_FLAG then

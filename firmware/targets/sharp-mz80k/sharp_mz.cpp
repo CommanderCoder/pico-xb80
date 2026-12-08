@@ -1777,7 +1777,7 @@ void SharpMZ_initialise()
     // Initialise the FD Rom
     const int fd_rom_start = 0xF000;
 
-    assert(pico_xb80_rom_size <= 0x0ff9); // Cannot drift into the bytes used for the SD card interface (0xFFFA-0xFFFF)
+    assert(pico_xb80_rom_size <= 0x1000); // 4KB FD ROM window (0xF000-0xFFFF); mailbox uses IO ports 0xF8-0xFB
     // initialise the shadow memory
     for (int i = 0; i < EB_BUFFER_LENGTH; i++) {
         if (i >= fd_rom_start && i < fd_rom_start + pico_xb80_rom_size) {
@@ -1788,7 +1788,7 @@ void SharpMZ_initialise()
     }
 
     // the ROM - permissions 0x01 (read-only) in upper 8 bits
-    eb_set_perm(0xF000, EB_PERM_READ_ONLY, 0x0FF9);
+    eb_set_perm(0xF000, EB_PERM_READ_ONLY, 0x1000);
 
 
     // z80 empties first, then expects pico to empty - this means the

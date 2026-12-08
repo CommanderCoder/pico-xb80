@@ -8,7 +8,7 @@
 ;   0F001H        JP INIT (menu entry)
 ;   0F004H-0F010H ENT1-ENT5 jump table for patched BASIC/Monitor tape calls
 ;   0F013H-0F7FFH Program code and strings (<= 2 KB)
-;   0FFFAH-0FFFDH Pico-XB80 MMIO mailbox (hardware / tools/pico_emu.lua)
+;   I/O 0F8H-0FBH Pico-XB80 isolated I/O mailbox (hardware / tools/pico_emu.lua)
 ;
 ;   0C800H-0C820H WORKING_STORE (33B)   0C830H-0C94FH PAGE_BUFFER (16*18B)
 ;   0C950H-0C95FH ATTR_BUFFER (16B)     0CB20H PAGE_VAR   0CB21H CURSOR_VAR
@@ -42,10 +42,10 @@ CURSOR          EQU 1171H
 LBUF            EQU 11A3H
 MBUF            EQU 11B0H
 
-Z80_TO_PICO_DATA EQU 0FFFAH
-Z80_TO_PICO_FLAG EQU 0FFFBH
-PICO_TO_Z80_DATA EQU 0FFFCH
-PICO_TO_Z80_FLAG EQU 0FFFDH
+Z80_TO_PICO_DATA EQU 0F8H
+Z80_TO_PICO_FLAG EQU 0F9H
+PICO_TO_Z80_DATA EQU 0FAH
+PICO_TO_Z80_FLAG EQU 0FBH
 PICO_READY       EQU 0A5H
 
 WORKING_STORE   EQU 0C800H
@@ -190,16 +190,16 @@ DO_HELP:        CALL    SHOW_HELP
 ; ============================================================================
 MB_RESET:
                 XOR     A
-                LD      (Z80_TO_PICO_FLAG), A
+                OUT     (Z80_TO_PICO_FLAG), A
 MB_CLEAR_RX:
                 XOR     A
-                LD      (PICO_TO_Z80_FLAG), A
-                LD      A, (PICO_TO_Z80_FLAG)
+                OUT     (PICO_TO_Z80_FLAG), A
+                IN      A, (PICO_TO_Z80_FLAG)
                 OR      A
                 RET     Z
                 CP      PICO_READY
                 RET     Z
-                LD      A, (PICO_TO_Z80_FLAG)
+                IN      A, (PICO_TO_Z80_FLAG)
                 OR      A
                 RET     Z
                 CP      PICO_READY
@@ -209,25 +209,25 @@ MB_CLEAR_RX:
 MB_TX_BYTE:
                 PUSH    BC
                 LD      C, A
-MB_TX_WAIT:     LD      A, (Z80_TO_PICO_FLAG)
+MB_TX_WAIT:     IN      A, (Z80_TO_PICO_FLAG)
                 OR      A
                 JR      NZ, MB_TX_WAIT
                 LD      A, C
-                LD      (Z80_TO_PICO_DATA), A
+                OUT     (Z80_TO_PICO_DATA), A
                 LD      A, 01H
-                LD      (Z80_TO_PICO_FLAG), A
+                OUT     (Z80_TO_PICO_FLAG), A
                 POP     BC
                 RET
 
 MB_RX_BYTE:
                 PUSH    BC
-MB_RX_WAIT:     LD      A, (PICO_TO_Z80_FLAG)
+MB_RX_WAIT:     IN      A, (PICO_TO_Z80_FLAG)
                 CP      PICO_READY
                 JR      NZ, MB_RX_WAIT
-                LD      A, (PICO_TO_Z80_FLAG)
+                IN      A, (PICO_TO_Z80_FLAG)
                 CP      PICO_READY
                 JR      NZ, MB_RX_WAIT
-                LD      A, (PICO_TO_Z80_DATA)
+                IN      A, (PICO_TO_Z80_DATA)
                 LD      C, A
                 CALL    MB_CLEAR_RX
                 LD      A, C
@@ -1427,7 +1427,16 @@ FDS1:           LD      A, (DE)
                 JP      Z, FDMEM
                 CP      'W'
                 JP      Z, FDWRITE
+                CP      'X'
+                JP      Z, FDXTEST
                 LD      DE, MSG_CMD
+                CALL    MON_MESSAGE
+                CALL    LETLN
+                JP      MONITOR_80K
+
+; *FDX : display a test message
+FDXTEST:
+                LD      DE, MSG_FDX
                 CALL    MON_MESSAGE
                 CALL    LETLN
                 JP      MONITOR_80K
@@ -1682,5 +1691,6 @@ DEFNAME:        DB      '0000',0DH
 MSG_CMD:        DB      'COMMAND ERROR',0DH
 MSG_PAGEK:      DB      'NEXT:ANY BACK:B BREAK:SHIFT+BREAK',0DH
 MSG_FDW:        DB      '*FDW ',0DH
+MSG_FDX:        DB      'FDX TEST OK',0DH
 
                 END     START

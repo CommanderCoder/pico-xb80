@@ -52,6 +52,7 @@ Atom-DVI. If not, see <https://www.gnu.org/licenses/>.
 #define EB_ADDRESS_HIGH 0x10000
 #define EB_BUFFER_LENGTH 0x10000
 #define EB_ADDRESS_LOW 0x0
+#define EB_IO_BUFFER_LENGTH 256
 
 #define _EB_WRITE_FLAG 0b010
 #define _EB_READ_FLAG 0b001
@@ -74,18 +75,12 @@ extern "C"
 {
 #endif
 
-// Sized in xb_if.c as EB_BUFFER_LENGTH entries — declared without a bound
-// here so this doesn't need to track that.
-//
-// NOTE - this shadows the Z80's *entire* 64K memory map (128KB of Pico RAM,
-// data+permission byte per address) purely so a handful of memory-mapped
-// handshake registers (Z80_TO_PICO_DATA/FLAG etc, see rom/sharp-mz80k/pico-xb80.asm)
-// and the FD ROM shadow can be decoded by raw 16-bit address. If the Z80
-// side moves to IN/OUT (IOREQ) for the handshake instead of LD (nn) (MREQ),
-// this table only needs to cover the 8-bit I/O port space (<=256 entries)
-// - a large RAM and address-decode simplification. See the matching note in
-// xb_if.pio next to PIN_NMREQ/PIN_NIOREQ.
-extern volatile uint16_t _Alignas(EB_BUFFER_LENGTH * 2) _eb_memory[] __attribute__((section(".uninitialized_dma_buffer")));
+// 256KB-aligned buffer holding:
+//   [0x00000..0x0FFFF] _eb_memory (64K x 16-bit entries, FD ROM shadow on NMREQ)
+//   [0x10000..0x100FF] _eb_io     (256 x 16-bit entries, isolated IO on NIOREQ)
+extern volatile uint16_t _Alignas(0x40000) _eb_buf[] __attribute__((section(".uninitialized_dma_buffer")));
+#define _eb_memory (_eb_buf)
+#define _eb_io     (&_eb_buf[EB_BUFFER_LENGTH])
 extern uint eb_event_chan;
 
 enum eb_perm
@@ -199,6 +194,36 @@ static inline void eb_memset(uint16_t address, char c, size_t size)
     {
         eb_set(i, c);
     }
+}
+
+/// @brief set the read/write permissions for an 8-bit IO port
+static inline void eb_io_set_perm_byte(uint8_t port, enum eb_perm perm)
+{
+    volatile uint8_t *p = (uint8_t *)&_eb_io[port] + 1;
+    *p = perm;
+}
+
+/// @brief set the read/write permissions for a range of 8-bit IO ports
+static inline void eb_io_set_perm(uint8_t start, enum eb_perm perm, size_t size)
+{
+    hard_assert((size_t)start + size <= EB_IO_BUFFER_LENGTH);
+    for (size_t i = 0; i < size; i++)
+    {
+        eb_io_set_perm_byte((uint8_t)(start + i), perm);
+    }
+}
+
+/// @brief get an IO port byte value
+static inline uint8_t eb_io_get(uint8_t port)
+{
+    return _eb_io[port] & 0xFF;
+}
+
+/// @brief set an IO port byte to a new value
+static inline void eb_io_set(uint8_t port, unsigned char value)
+{
+    volatile uint8_t *p = (uint8_t *)&_eb_io[port];
+    *p = value;
 }
 
 extern void xb_if_start();

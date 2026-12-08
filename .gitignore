@@ -14,3 +14,4 @@ HARDWARE/**/.history/
 HARDWARE/**/*.rpt
 HARDWARE/**/*.lck
 mame/roms/mz80k/pico_xb80.rom
+rom/sharp-mz80k/snap/**

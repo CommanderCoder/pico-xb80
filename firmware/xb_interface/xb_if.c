@@ -10,13 +10,13 @@
 
 #include "hardware/sync.h"
 
-// using 0xFFFA-0xFFFD in shadow memory as a communication area - Z80 writes commands and data here, and we can read it and respond accordingly
+// Using 8-bit isolated IO ports 0xF8-0xFB (Z80 IN/OUT, NIOREQ=0) for the
+// Z80 <-> Pico mailbox.
+#define Z80_TO_PICO_DATA_PORT 0xF8
+#define Z80_TO_PICO_FLAG_PORT 0xF9
 
-#define Z80_TO_PICO_DATA     0xFFFA
-#define Z80_TO_PICO_FLAG     0xFFFB
-
-#define PICO_TO_Z80_DATA     0xFFFC
-#define PICO_TO_Z80_FLAG     0xFFFD
+#define PICO_TO_Z80_DATA_PORT 0xFA
+#define PICO_TO_Z80_FLAG_PORT 0xFB
 
 // Flag value that announces a byte in PICO_TO_Z80_DATA. Must match PICO_READY
 // in rom/sharp-mz80k/pico-xb80.asm. It must not be 1: the Z80 clears this flag by
@@ -28,9 +28,9 @@
 #define PICO_READY           0xA5
 
 
-volatile uint16_t _Alignas(EB_BUFFER_LENGTH * 2) _eb_memory[EB_BUFFER_LENGTH] __attribute__((section(".uninitialized_dma_buffer")));
+volatile uint16_t _Alignas(0x40000) _eb_buf[EB_BUFFER_LENGTH + EB_IO_BUFFER_LENGTH] __attribute__((section(".uninitialized_dma_buffer")));
 
-// we need two pios because NWR and NRD are on different pins.  Have a pio running the address program and read program.  Another pio responds to writes and handles events
+// pio0 runs combined memory+IO read (eb2_read); pio1 runs IO write (eb2_io_write).
 static PIO eb2_dataread_pio = pio0;
 static PIO eb2_datawrite_pio = pio1;
 
@@ -120,11 +120,11 @@ static void eb2_read_program_init()
 
     sm_config_set_in_shift(&c, false, false, 0);
 
-    uint address = (uint)&_eb_memory >> 17;
+    uint address = (uint)_eb_buf >> 18;
 
-     uint zadd = ((uint)&_eb_memory >> 1) & 0xffff;
-        printf("read _eb_memory  = %08lx (%04lx)\n",
-       _eb_memory,zadd);
+     uint zadd = ((uint)_eb_buf >> 1) & 0xffff;
+        printf("read _eb_buf = %08lx (%04lx)\n",
+       (unsigned long)_eb_buf,zadd);
 
     int status;
     status = pio_sm_init(pio, sm, offset, &c);
@@ -136,7 +136,7 @@ static void eb2_read_program_init()
 
 }
 
-static void eb2_write_program_init()
+static void eb2_io_write_program_init()
 {
     eb2_datawrite_pio = pio1;
     PIO pio = eb2_datawrite_pio;
@@ -145,11 +145,9 @@ static void eb2_write_program_init()
     bool success = pio_set_gpio_base(pio, 16); // set the gpio base to 16 so we can use pins 16-47 for the address and data lines
     assert(success);
 
-    // Add read program and claim an unused state machine
-    eb2_datawrite_sm_offset = pio_add_program(pio, &eb2_write_program);
-    assert(eb2_datawrite_sm_offset);
+    // Add IO write program and claim an unused state machine
+    eb2_datawrite_sm_offset = pio_add_program(pio, &eb2_io_write_program);
     eb2_datawrite_sm = pio_claim_unused_sm(pio, true);
-    assert(eb2_datawrite_sm);
 
     uint sm = eb2_datawrite_sm;
     uint offset = eb2_datawrite_sm_offset;
@@ -161,7 +159,7 @@ static void eb2_write_program_init()
     
     //pio_sm_set_consecutive_pindirs(pio, sm, PICO_DEFAULT_LED_PIN, 1, true);
 
-    pio_sm_config c = eb2_write_program_get_default_config(offset);
+    pio_sm_config c = eb2_io_write_program_get_default_config(offset);
     sm_config_set_in_pins(&c, PIN_A0); // starting here (will wrap if ask for 32 bits)
     // no need to set out_pins as all data is coming in from Z80
     
@@ -177,11 +175,9 @@ static void eb2_write_program_init()
     // sm_config_set_clkdiv(&c, div);
 
 
-    uint address = (uint)&_eb_memory >> 17;
+    uint address = (uint)_eb_io >> 9;
 
-     uint zadd = ((uint)&_eb_memory >> 1) & 0xffff;
-        printf("write _eb_memory  = %08lx (%04lx)\n",
-       _eb_memory,zadd);
+    printf("write _eb_io = %08lx\n", (unsigned long)_eb_io);
 
     int status;
     status = pio_sm_init(pio, sm, offset, &c);
@@ -572,7 +568,7 @@ void xb_if_comms_init()
     _DEBUG("Waiting for empty recv mailbox from Z80...\n");
 
     // hold here while mailbox is not empty
-    while (eb_get(Z80_TO_PICO_FLAG) != 0)
+    while (eb_io_get(Z80_TO_PICO_FLAG_PORT) != 0)
     {
         sleep_ms(1);
     }
@@ -580,10 +576,10 @@ void xb_if_comms_init()
 
     _DEBUG("Set empty snd mailbox to Z80...\n");
     // initialize data for the communication area
-    eb_set(PICO_TO_Z80_DATA, 0);
+    eb_io_set(PICO_TO_Z80_DATA_PORT, 0);
 
     // mark mailbox empty
-    eb_set(PICO_TO_Z80_FLAG, 0);
+    eb_io_set(PICO_TO_Z80_FLAG_PORT, 0);
 }
 
 
@@ -595,9 +591,9 @@ void eb_init()
 
     _DEBUG("Initializing Expansion Bus...\n");
 
-    // Initialize PIO state machines: read, then write
+    // Initialize PIO state machines: combined read, IO write
     eb2_read_program_init();
-    eb2_write_program_init();
+    eb2_io_write_program_init();
     _DEBUG("Combined program initialized.\n");
 
     eb_setup_dma_read();
@@ -624,13 +620,14 @@ void eb_init()
 void xb_if_start()
 {
     eb_set_perm(0x0000, EB_PERM_NONE, 0x10000);
+    eb_io_set_perm(0x00, EB_PERM_NONE, EB_IO_BUFFER_LENGTH);
 
-    // the SD card interface - for now just a simple command/status register, but could be expanded to include a data buffer and more control registers if needed
-    eb_set_perm(Z80_TO_PICO_DATA, EB_PERM_READ_WRITE, 2); // SD card interface
-    eb_set_perm(Z80_TO_PICO_FLAG, EB_PERM_READ_WRITE, 2); // SD card interface
-    
-    eb_set_perm(PICO_TO_Z80_DATA, EB_PERM_READ_WRITE, 2); // SD card interface
-    eb_set_perm(PICO_TO_Z80_FLAG, EB_PERM_READ_WRITE, 2); // SD card interface  
+    // Isolated IO mailbox ports (0xF8-0xFB)
+    eb_io_set_perm(Z80_TO_PICO_DATA_PORT, EB_PERM_READ_WRITE, 4);
+    eb_io_set(Z80_TO_PICO_DATA_PORT, 0);
+    eb_io_set(Z80_TO_PICO_FLAG_PORT, 0);
+    eb_io_set(PICO_TO_Z80_DATA_PORT, 0);
+    eb_io_set(PICO_TO_Z80_FLAG_PORT, 0);
     
     // PIOs claimed automatically
     eb_init();
@@ -645,13 +642,14 @@ void xb_if_start()
 // in flight, so a persistent MISMATCH means the chain has lost step.
 static void mailbox_report(const char *where)
 {
-    uint16_t z_captured = (uint16_t)((dma_hw->ch[write_read_data_chan].read_addr >> 1) & 0xFFFF);
-    uint16_t z_target   = (uint16_t)((dma_hw->ch[write_data_chan].write_addr >> 1) & 0xFFFF);
+    uint8_t z_captured = (uint8_t)((dma_hw->ch[write_read_data_chan].read_addr >> 1) & 0xFF);
+    uint8_t z_target   = (uint8_t)((dma_hw->ch[write_data_chan].write_addr >> 1) & 0xFF);
 
-    printf("%s: FFFA=%02X FFFB=%02X FFFC=%02X FFFD=%02X | write chain: "
-           "last captured 0x%04X, write target 0x%04X%s\n", where,
-           eb_get(Z80_TO_PICO_DATA), eb_get(Z80_TO_PICO_FLAG),
-           eb_get(PICO_TO_Z80_DATA), eb_get(PICO_TO_Z80_FLAG),
+    printf("%s: F8=%02X F9=%02X FA=%02X FB=%02X | pio0_irq=%02X pio1_irq=%02X | IO write chain: "
+           "last captured 0x%02X, write target 0x%02X%s\n", where,
+           eb_io_get(Z80_TO_PICO_DATA_PORT), eb_io_get(Z80_TO_PICO_FLAG_PORT),
+           eb_io_get(PICO_TO_Z80_DATA_PORT), eb_io_get(PICO_TO_Z80_FLAG_PORT),
+           (unsigned)eb2_dataread_pio->irq, (unsigned)eb2_datawrite_pio->irq,
            z_captured, z_target, (z_captured != z_target) ? "  <-- MISMATCH" : "");
 }
 
@@ -703,7 +701,7 @@ void xb_if_sndbyte(uint8_t odata)
     // DO NOT PUT DEBUG OR DELAYS IN HERE AS THE Z80 WILL LOOP A LOT AND THEN GET STUCK
     // hold here while mailbox is full
     uint32_t spins = 0;
-    while (eb_get(PICO_TO_Z80_FLAG) != 0)
+    while (eb_io_get(PICO_TO_Z80_FLAG_PORT) != 0)
     {
         // Tight loop waiting for Z80 ACK
         if ((++spins % EB_STALL_THRESHOLD) == 0) {
@@ -711,11 +709,11 @@ void xb_if_sndbyte(uint8_t odata)
         }
     }
 
-    eb_set(PICO_TO_Z80_DATA, odata);
+    eb_io_set(PICO_TO_Z80_DATA_PORT, odata);
     /* Ensure DATA write is globally visible before publishing ODATA */
     __dmb();
 
-    eb_set(PICO_TO_Z80_FLAG, PICO_READY);
+    eb_io_set(PICO_TO_Z80_FLAG_PORT, PICO_READY);
     /* Ensure DATA write is globally visible before publishing FLAG */
     __dmb();
 }
@@ -726,7 +724,7 @@ uint8_t xb_if_recbyte()
     // DO NOT PUT DEBUG OR DELAYS IN HERE AS THE Z80 WILL LOOP A LOT AND THEN GET STUCK
 
     uint32_t spins = 0;
-    while (eb_get(Z80_TO_PICO_FLAG) == 0)
+    while (eb_io_get(Z80_TO_PICO_FLAG_PORT) == 0)
     {
         // wait for Z80 to publish a byte
         // sleep_ms(1);
@@ -736,12 +734,12 @@ uint8_t xb_if_recbyte()
         }
     }
 
-    uint8_t idata = eb_get(Z80_TO_PICO_DATA);
+    uint8_t idata = eb_io_get(Z80_TO_PICO_DATA_PORT);
     /* Ensure DATA has been read before acknowledging */
     __dmb();
 
     // set mailbox empty again
-    eb_set(Z80_TO_PICO_FLAG, 0);
+    eb_io_set(Z80_TO_PICO_FLAG_PORT, 0);
     __dmb(); // Ensure FLAG is published
 
     return idata;

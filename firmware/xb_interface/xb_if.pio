@@ -58,16 +58,38 @@ https://copilot.microsoft.com/shares/5pAqiwKpG3UoPwfFo242L
 
 
 
-; - SM1: combined handler
+; Combined read handler for memory reads (NMREQ=0, NRD=0 -> _eb_memory)
+; and isolated IO reads (NIOREQ=0, NRD=0 -> _eb_io).
+; X holds (_eb_buf >> 18) where _eb_buf is 256KB-aligned:
+;   bank 0 (_eb_memory): [X(14):0(1):A0-A15(16):0(1)]
+;   bank 1 (_eb_io):     [X(14):1(1):0(8):A0-A7(8):0(1)]
 .program eb2_read
 .wrap_target
 loop:  wait    1 gpio, PIN_NRD
        wait    0 gpio, PIN_NRD [ADDR_DELAY] ; let slow address lines settle
+       mov     osr, pins [15]           ; +15 cycles (~229ns total @ 240MHz)
+       out     null, 30                 ; shift out A0-A15, D0-D7, rsvd, NWR, NRD
+       out     y, 1                     ; bit 30 = PIN_NIOREQ
+       jmp     !y, is_ioreq             ; NIOREQ == 0 -> IO read
+       out     y, 1                     ; bit 31 = PIN_NMREQ
+       jmp     !y, is_mreq              ; NMREQ == 0 -> memory read
+       jmp     loop                     ; neither -> ignore
 
-        mov     isr, x        ; push top 15 bits of the buffer address (in X) onto ISR
-        in      pins, 16       ; A0-A15
-        in      null, 1                  ; - 17 bits
-        push    noblock                 ; clears the ISR after pushing
+is_ioreq:
+       mov     isr, x                   ; top 14 bits of _eb_buf
+       set     y, 1
+       in      y, 1                     ; bank 1 (_eb_io)
+       in      null, 8                  ; pad A8-A15 = 0
+       in      pins, 8                  ; A0-A7 (8-bit IO port)
+       jmp     push_addr
+
+is_mreq:
+       mov     isr, x                   ; top 14 bits of _eb_buf
+       in      null, 1                  ; bank 0 (_eb_memory)
+       in      pins, 16                 ; A0-A15
+push_addr:
+       in      null, 1                  ; 32 bits total
+       push    noblock                  ; clears ISR after pushing
 
 
 
@@ -100,19 +122,25 @@ late_rd:
         jmp     drive
 
 
-
-.program eb2_write
+; Isolated IO write handler (NIOREQ=0, NWR=0) for OUT (n),A / OUT (C),r.
+; Decodes 8-bit port A0-A7 against the 256-entry _eb_io table (512-byte aligned).
+.program eb2_io_write
 .wrap_target
 startw:
 
     wait    1 gpio, PIN_NWR
-    wait    0 gpio, PIN_NWR
-
+    wait    0 gpio, PIN_NWR [15] ; let NIOREQ settle vs NWR edge skew
+    mov     osr, pins
+    out     null, 30            ; shift out A0-A15, D0-D7, rsvd, NWR, NRD
+    out     y, 1                ; bit 30 = PIN_NIOREQ
+    jmp     !y, is_iowr         ; NIOREQ == 0 -> IO write
+    jmp     startw              ; not IOREQ (memory write) -> ignore
+is_iowr:
 
 ; set_in_pins begins at PIN_A0
-    mov     isr, x        ; push top 15 bits of the buffer address (in X) onto ISR
-    in      pins, 16       ; A0-A15, [ D0-D7, rsvd x4, controlbits x4 ]
-    in      null, 1                  ; - 17 bits
+    mov     isr, x        ; push top 23 bits of _eb_io address (in X) onto ISR
+    in      pins, 8       ; A0-A7 (8-bit IO port)
+    in      null, 1                  ; - 9 bits
     push    noblock                 ; don't block - it will be there.  clears the ISR after pushing
 
     pull    block              ; pull into OSR — current 16-bit memory entry (permissions + data)
