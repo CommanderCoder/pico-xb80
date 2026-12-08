@@ -50,7 +50,6 @@
    - `*FDS saddr eaddr xaddr filename` — save a memory block to `/MZ_FD/<filename>.mzf`.
    - `*FDM saddr` — dump MZ-80K memory, 128 bytes per screen.
    - `*FDW saddr hexbytes...` — interactively write hex bytes into memory.
-   - `*FDD` — optional bus wiring and mailbox echo test (`cmake -DFDD_DIAG=ON`).
 
 6. **RP2350 PIO + DMA Expansion Bus & Dual SD Transport**
    - PIO state machines and DMA shadow the Z80 64K address space in Pico RAM, serving the Z80 ROM (`0F000H–0FFF9H`) and mailbox registers (`0FFFAH–0FFFDH`).
